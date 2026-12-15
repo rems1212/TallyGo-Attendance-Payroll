@@ -1,0 +1,42 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    font-family: Inter, sans-serif;
+    color: #0B0D12;
+    background: #F4F6FA;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply m-0 min-w-[320px] min-h-screen bg-canvas;
+  }
+
+  button,
+  input {
+    font: inherit;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-control border border-cobalt bg-cobalt px-5 py-3 text-sm font-bold text-white shadow-gloss transition hover:bg-[#1724E6] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-secondary {
+    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-control border border-slate-200 bg-white px-5 py-3 text-sm font-bold text-obsidian shadow-sm transition hover:border-cobalt hover:text-cobalt;
+  }
+
+  .field-label {
+    @apply block text-sm font-medium text-slate-700;
+  }
+
+  .field-input {
+    @apply mt-2 min-h-12 w-full rounded-control border border-slate-300 bg-white px-4 text-base text-obsidian outline-none transition focus:border-cobalt focus:ring-4 focus:ring-cobalt/10;
+  }
+}
