@@ -1,0 +1,236 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import Icon from '../../components/ui/Icon'
+import { isSupabaseConfigured, supabase } from '../../lib/supabase'
+import { enqueueOffline, makeOfflineAttendanceId } from '../../utils/offlineQueue'
+import { getIndiaDate } from '../../utils/date'
+import { syncOfflineAttendance } from '../../utils/syncOfflineQueue'
+
+function compressSelfie(video) {
+  const canvas = document.createElement('canvas')
+  const initialWidth = Math.min(720, video.videoWidth)
+  let width = initialWidth
+
+  while (width >= 320) {
+    canvas.width = width
+    canvas.height = Math.round(width * video.videoHeight / video.videoWidth)
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Unable to process the selfie.')
+    context.drawImage(video, 0, 0, canvas.width, canvas.height)
+
+    for (const quality of [0.62, 0.5, 0.4, 0.3]) {
+      const selfie = canvas.toDataURL('image/jpeg', quality)
+      const payloadLength = selfie.length - selfie.indexOf(',') - 1
+      const bytes = Math.ceil(payloadLength * 3 / 4)
+      if (bytes <= 50 * 1024) return selfie
+    }
+
+    width = Math.floor(width * 0.75)
+  }
+  throw new Error('Unable to compress the selfie below 50 KB. Please improve lighting and retry.')
+}
+
+async function getPosition() {
+  if (!navigator.geolocation) throw new Error('Location is not supported on this device.')
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      (position) => resolve(position),
+      (error) => {
+        if (error.code === error.PERMISSION_DENIED) {
+          reject(new Error('Location permission is required to mark attendance.'))
+        } else {
+          reject(new Error('Unable to get your current location. Please try again outdoors.'))
+        }
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    )
+  })
+}
+
+export default function WorkerCameraGate({ worker }) {
+  const navigate = useNavigate()
+  const videoRef = useRef(null)
+  const streamRef = useRef(null)
+  const [cameraReady, setCameraReady] = useState(false)
+  const [attendanceDone, setAttendanceDone] = useState(false)
+  const [error, setError] = useState(() => (
+    navigator.mediaDevices?.getUserMedia
+      ? ''
+      : 'This browser does not support camera capture.'
+  ))
+  const [notice, setNotice] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const syncQueue = useCallback(async () => {
+    if (!navigator.onLine || !isSupabaseConfigured) return
+    try {
+      const result = await syncOfflineAttendance(worker.worker_id)
+      if (result.synced) {
+        if (result.syncedToday) setAttendanceDone(true)
+        setNotice('Offline attendance synced successfully.')
+      }
+    } catch (caughtError) {
+      setError(caughtError?.message || 'Offline attendance could not be synced yet.')
+    }
+  }, [worker.worker_id])
+
+  useEffect(() => {
+    let active = true
+    async function startCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        })
+        if (!active) {
+          stream.getTracks().forEach((track) => track.stop())
+          return
+        }
+        streamRef.current = stream
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+          await videoRef.current.play()
+          setCameraReady(true)
+        }
+      } catch {
+        setError('Camera access is required. Allow camera permission and reload.')
+      }
+    }
+
+    if (navigator.mediaDevices?.getUserMedia) startCamera()
+
+    const syncTimeout = window.setTimeout(syncQueue, 0)
+    window.addEventListener('online', syncQueue)
+    return () => {
+      active = false
+      window.clearTimeout(syncTimeout)
+      window.removeEventListener('online', syncQueue)
+      streamRef.current?.getTracks().forEach((track) => track.stop())
+    }
+  }, [syncQueue])
+
+  async function captureAttendance() {
+    setError('')
+    setNotice('')
+    setSubmitting(true)
+    try {
+      const position = await getPosition()
+      if (!cameraReady || !videoRef.current) throw new Error('Camera is not ready yet.')
+
+      const selfie = compressSelfie(videoRef.current)
+      const latitude = position.coords.latitude
+      const longitude = position.coords.longitude
+      const today = getIndiaDate()
+      const queueItem = {
+        id: makeOfflineAttendanceId(worker.worker_id, today),
+        worker_id: worker.worker_id,
+        att_date: today,
+        latitude,
+        longitude,
+        selfie,
+        pieces_done: 0,
+        overtime_amt: 0,
+      }
+
+      if (!navigator.onLine) {
+        enqueueOffline(queueItem)
+        setNotice('You are offline. Attendance is queued and will sync automatically.')
+        setAttendanceDone(true)
+        return
+      }
+
+      const token = sessionStorage.getItem('tallygo_worker_token')
+      const { data, error: invokeError } = await supabase.functions.invoke('worker-auth', {
+        body: {
+          action: 'attendance',
+          att_date: today,
+          latitude,
+          longitude,
+          selfie,
+          pieces_done: 0,
+          overtime_amt: 0,
+        },
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (invokeError) throw invokeError
+      if (!data?.attendance_done) throw new Error('Attendance could not be confirmed.')
+      setAttendanceDone(true)
+      setNotice('Attendance done')
+    } catch (caughtError) {
+      const response = caughtError?.context
+      if (response instanceof Response) {
+        try {
+          const payload = await response.clone().json()
+          setError(payload.error || 'Attendance could not be saved.')
+        } catch {
+          setError(caughtError?.message || 'Attendance could not be saved.')
+        }
+      } else {
+        setError(caughtError?.message || 'Attendance could not be saved.')
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function logout() {
+    const token = sessionStorage.getItem('tallygo_worker_token')
+    let warning = ''
+    try {
+      if (token) {
+        const { error: revokeError } = await supabase.functions.invoke('worker-auth', {
+          body: { action: 'logout' },
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (revokeError) throw revokeError
+      }
+    } catch (caughtError) {
+      warning = caughtError?.message || 'The server session could not be revoked.'
+    } finally {
+      sessionStorage.removeItem('tallygo_worker_token')
+      navigate('/staff/login', {
+        replace: true,
+        state: warning ? { logoutWarning: warning } : undefined,
+      })
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-canvas p-4 sm:p-8">
+      <section className="mx-auto max-w-xl rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-6">
+        <div className="mb-5">
+          <p className="text-xs font-semibold text-slate-500">Attendance at</p>
+          <h1 className="mt-1 font-heading text-xl font-bold text-obsidian">{worker.shop_name}</h1>
+        </div>
+        <video ref={videoRef} muted playsInline className="aspect-[4/3] w-full rounded-control bg-obsidian object-cover" />
+        {error && (
+          <p role="alert" className="mt-4 rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p role="status" className="mt-4 rounded-control border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">
+            {notice}
+          </p>
+        )}
+        <div className="mt-5 grid gap-3">
+          <button type="button" className="btn-primary w-full" onClick={captureAttendance} disabled={submitting || !cameraReady}>
+            <Icon name="camera" />
+            {submitting ? 'Checking attendance...' : 'Capture Now'}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary w-full"
+            onClick={() => navigate('/staff/dashboard', { replace: true })}
+            disabled={!attendanceDone}
+          >
+            Go to Dashboard
+          </button>
+          <button type="button" className="min-h-11 w-full text-sm font-semibold text-slate-600" onClick={logout}>
+            Cancel / Logout
+          </button>
+        </div>
+      </section>
+    </main>
+  )
+}

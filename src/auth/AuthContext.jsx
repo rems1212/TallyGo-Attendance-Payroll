@@ -1,81 +1,126 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import { AuthContext } from './AuthContextDefinition'
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
   const [ownerShop, setOwnerShop] = useState(null)
+  const [accountType, setAccountType] = useState(null)
+  const [authError, setAuthError] = useState('')
   const [loading, setLoading] = useState(isSupabaseConfigured)
+  const requestId = useRef(0)
+  const mounted = useRef(false)
 
-  useEffect(() => {
-    if (!isSupabaseConfigured) {
-      return undefined
+  const hydrateSession = useCallback(async (nextSession) => {
+    const request = ++requestId.current
+    const canUpdate = () => mounted.current && requestId.current === request
+
+    if (canUpdate()) {
+      setSession(nextSession)
+      setOwnerShop(null)
+      setAccountType(null)
+      setAuthError('')
     }
 
-    let mounted = true
+    if (!nextSession) {
+      if (canUpdate()) setLoading(false)
+      return { role: null, shop: null }
+    }
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!mounted) return
-      setSession(data.session)
-      if (data.session) loadOwnerShop(data.session.user.id)
-      else setLoading(false)
-    })
-
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession)
-      if (nextSession) loadOwnerShop(nextSession.user.id)
-      else {
-        setOwnerShop(null)
+    if (!isSupabaseConfigured) {
+      if (canUpdate()) {
+        setAuthError('Supabase configuration is missing.')
         setLoading(false)
       }
-    })
+      return { role: null, shop: null }
+    }
 
-    return () => {
-      mounted = false
-      listener.subscription.unsubscribe()
+    if (canUpdate()) setLoading(true)
+
+    try {
+      const { data: isAdmin, error: adminError } = await supabase.rpc('is_super_admin')
+      if (adminError) throw adminError
+
+      if (isAdmin) {
+        if (canUpdate()) setAccountType('super_admin')
+        return { role: 'super_admin', shop: null }
+      }
+
+      const { data, error } = await supabase.rpc('ensure_owner_shop')
+      if (error) throw error
+
+      const shop = Array.isArray(data) ? data[0] || null : data
+      if (!shop) throw new Error('No owner workspace is linked to this account.')
+
+      if (canUpdate()) {
+        setAccountType('owner')
+        setOwnerShop(shop)
+      }
+      return { role: 'owner', shop }
+    } catch (error) {
+      const message = error?.message || 'Unable to load the authenticated account.'
+      if (canUpdate()) {
+        setAuthError(message)
+        setAccountType('unknown')
+      }
+      throw error
+    } finally {
+      if (canUpdate()) setLoading(false)
     }
   }, [])
 
-  async function loadOwnerShop(ownerId) {
-    const { data, error } = await supabase
-      .from('shops')
-      .select('id, shop_name, business_type, plan_status')
-      .eq('owner_id', ownerId)
-      .limit(1)
-      .maybeSingle()
-
-    if (!error && data) {
-      setOwnerShop(data)
-      setLoading(false)
-      return
+  useEffect(() => {
+    mounted.current = true
+    if (!isSupabaseConfigured) {
+      return () => {
+        mounted.current = false
+      }
     }
 
-    const { data: userData } = await supabase.auth.getUser()
-    const metadata = userData?.user?.user_metadata || {}
-    if (metadata.shop_name) {
-      const { data: createdShop, error: createError } = await supabase
-        .from('shops')
-        .insert({
-          owner_id: ownerId,
-          shop_name: String(metadata.shop_name).trim(),
-          business_type: metadata.business_type || 'shop',
-        })
-        .select('id, shop_name, business_type, plan_status')
-        .single()
-      if (!createError) setOwnerShop(createdShop)
-    }
-    setLoading(false)
-  }
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      void hydrateSession(nextSession).catch((error) => {
+        console.error('Unable to hydrate the Supabase session:', error?.message || 'Unknown error')
+      })
+    })
 
-  async function loginOwner(email, password) {
+    supabase.auth.getSession()
+      .then(({ data, error }) => {
+        if (error) throw error
+        return hydrateSession(data.session)
+      })
+      .catch((error) => {
+        if (!mounted.current) return
+        setAuthError(error?.message || 'Unable to restore the owner session.')
+        setLoading(false)
+      })
+
+    return () => {
+      mounted.current = false
+      requestId.current += 1
+      listener.subscription.unsubscribe()
+    }
+  }, [hydrateSession])
+
+  const loginOwner = useCallback(async (email, password) => {
     if (!isSupabaseConfigured) throw new Error('Supabase is not configured.')
     const { data, error } = await supabase.auth.signInWithPassword({ email, password })
     if (error) throw error
-    setSession(data.session)
-    await loadOwnerShop(data.user.id)
-  }
 
-  async function signupOwner({ email, password, shopName, businessType }) {
+    let account
+    try {
+      account = await hydrateSession(data.session)
+    } catch (hydrateError) {
+      throw new Error(hydrateError?.message || 'Unable to load the owner workspace.')
+    }
+
+    if (account.role !== 'owner' || !account.shop) {
+      await supabase.auth.signOut()
+      throw new Error('This account has no owner workspace. Use the correct login.')
+    }
+    return account
+  }, [hydrateSession])
+
+  const signupOwner = useCallback(async ({ email, password, shopName, businessType }) => {
     if (!isSupabaseConfigured) throw new Error('Supabase is not configured.')
 
     const { data, error } = await supabase.auth.signUp({
@@ -84,43 +129,41 @@ export function AuthProvider({ children }) {
       options: { data: { shop_name: shopName, business_type: businessType } },
     })
     if (error) throw error
-    if (!data.user) throw new Error('Account was created, but confirmation is required.')
+    if (!data.user) throw new Error('Account creation did not return a user.')
+
     if (!data.session) {
-      throw new Error('Account created. Confirm the email, then login.')
+      return { requiresConfirmation: true, shop: null }
     }
 
-    const { data: shop, error: shopError } = await supabase
-      .from('shops')
-      .insert({
-        owner_id: data.user.id,
-        shop_name: shopName,
-        business_type: businessType,
-      })
-      .select('id, shop_name, business_type, plan_status')
-      .single()
+    const account = await hydrateSession(data.session)
+    if (account.role !== 'owner' || !account.shop) {
+      await supabase.auth.signOut()
+      throw new Error('The owner workspace could not be created for this account.')
+    }
+    return { requiresConfirmation: false, shop: account.shop }
+  }, [hydrateSession])
 
-    if (shopError) throw shopError
-    setOwnerShop(shop)
-  }
-
-  async function logoutOwner() {
-    if (isSupabaseConfigured) await supabase.auth.signOut()
-    setSession(null)
-    setOwnerShop(null)
-  }
+  const logoutOwner = useCallback(async () => {
+    if (!isSupabaseConfigured) throw new Error('Supabase is not configured.')
+    const { error } = await supabase.auth.signOut()
+    if (error) throw error
+    await hydrateSession(null)
+  }, [hydrateSession])
 
   const value = useMemo(
     () => ({
       session,
       ownerShop,
+      accountType,
+      authError,
       loading,
       loginOwner,
       signupOwner,
       logoutOwner,
+      refreshAccount: () => hydrateSession(session),
     }),
-    [session, ownerShop, loading],
+    [session, ownerShop, accountType, authError, loading, loginOwner, signupOwner, logoutOwner, hydrateSession],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
-

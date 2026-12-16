@@ -1,0 +1,2 @@
+[functions.worker-auth]
+verify_jwt = false

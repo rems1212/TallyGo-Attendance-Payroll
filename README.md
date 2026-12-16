@@ -1,6 +1,6 @@
 # TallyGo — Attendance & Payroll
 
-React PWA foundation for Smart Staff Attendance, 50m geofence selfie check-in, holiday bypass, advances, and payroll.
+React PWA for owner and worker authentication, shop setup, geofenced attendance, worker history, holidays, advances, and payroll.
 
 ## Stack
 
@@ -13,20 +13,59 @@ React PWA foundation for Smart Staff Attendance, 50m geofence selfie check-in, h
 
 ## Setup
 
-1. Copy `.env.example` to `.env`.
-2. Create a Supabase project.
-3. Apply migrations in `supabase/migrations/` in filename order.
-4. Create an owner account through Supabase Auth.
-5. Configure the environment variables and run `npm install`.
-6. Start locally with `npm run dev`.
+1. Create a Supabase project.
+2. Copy `.env.example` to `.env`.
+3. Set `VITE_SUPABASE_URL` to the project API URL (`https://<project-ref>.supabase.co`) and `VITE_SUPABASE_ANON_KEY` to that project's anon/publishable key.
+4. Never put a service-role or secret key in a `VITE_` variable.
+5. Apply only migrations that have not already been applied. Do not rerun the initial schema migration against an existing database.
+6. Deploy the `worker-auth` Edge Function and configure its server-side secret as described below.
+7. Run `npm install`, then start with `npm run dev`.
 
 ## Supabase Migrations
 
-- `202612150001_initial_schema.sql`: shops, workers, attendance, advances, and holidays.
-- `202612150002_rls.sql`: strict shop-owner isolation and worker PIN verification.
-- `202612150003_selfie_cleanup.sql`: private selfie bucket and 45-day cleanup function.
+- `202612150001_initial_schema.sql`: initial shops, workers, attendance, advances, and holidays schema.
+- `202612150002_rls.sql`: legacy policies and public worker PIN RPC; do not treat these as the final security setup.
+- `202612150003_selfie_cleanup.sql`: private selfie bucket and cleanup function; its broad policies are replaced by the Phase 1 security migration.
+- `202612150004_phase1_hardening.sql`: legacy worker PIN RPC hardening.
+- `202612160001_phase1_security_and_auth.sql`: corrective Phase 1 migration for least-privilege grants, owner-scoped RLS, shop provisioning, private worker sessions/rate limits, admin allowlisting, and preservation of history on deletion.
+- `202612160002_phase2_3_4_operational.sql`: owner worker management, payroll access, paid Sundays and national holidays, Super Admin shop management, and scheduled selfie cleanup.
 
-For worker PIN creation, insert `crypt(pin, gen_salt('bf'))` as `pin_hash`. The worker verification RPC should remain the only worker login path.
+Apply only migrations that are not already present in the target database, in version order. The Phase 1 corrective migration must succeed before the operational migration. Review both corrective migrations against the target catalog before applying them; neither reruns the initial schema migration.
+If PostgREST still returns a missing-relation/function response after applying it, verify that `public` is included in the project's **API → Exposed schemas** setting and that the schema cache has reloaded.
+
+### Worker Edge Function
+
+Deploy with the Supabase CLI:
+
+```powershell
+supabase functions deploy worker-auth
+```
+
+Generate a random HMAC secret locally with PowerShell:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+Set that value as `WORKER_LOGIN_HMAC_SECRET` in Supabase Edge Function secrets. Do not put it in `VITE_` variables or commit it. Supabase supplies `SUPABASE_SERVICE_ROLE_KEY` to the Edge Function environment; it must never be copied into frontend configuration.
+
+Workers authenticate through this server-side function. It verifies PIN hashes, rejects ambiguous mobile/PIN matches across shops, applies attempt limits, and issues a revocable 12-hour opaque session token. The frontend stores only that token in `sessionStorage` and asks the server to verify it on protected-route entry.
+
+The function validates shop access, applies the horizontal 50-meter geofence, stores compressed selfies in the private bucket, and writes attendance using the service role. Storage object RLS remains deny-by-default for browser clients; only the server-side function manages selfie files. The shop owner can seed Sundays and Indian national holidays; state and local holidays can be added from the Holidays panel. Offline check-ins are queued per worker and synced after connectivity returns.
+
+The operational migration schedules `delete_expired_selfies()` daily when `pg_cron` is available. The cleanup removes only Storage objects older than 45 days; attendance rows remain intact.
+
+### Super Admin Provisioning
+
+There is no public Super Admin signup. Create an Auth user through the trusted Supabase dashboard, then explicitly allowlist that user from the SQL Editor:
+
+```sql
+insert into public.super_admins (user_id)
+values ('<auth-user-uuid>')
+on conflict (user_id) do nothing;
+```
+
+The database `is_super_admin()` check is required for the protected route. Do not share the user's password or any secret key.
 
 ## Folder Map
 
@@ -64,27 +103,25 @@ For camera and geolocation testing, use HTTPS or `localhost`.
 
 ## Sequential Build Gates
 
-1. Phase 1: setup, schema, RLS, owner auth, worker login.
+1. Phase 1: setup, schema, RLS, owner auth, secure worker login, Super Admin authorization.
 2. Phase 2: shop setup, mobile GPS, worker salary preview, selfie geofence.
 3. Phase 3: holidays, dashboard bypass, advances, payroll, WhatsApp, and exports.
-4. Phase 4: hidden Super Admin, 30–45 day cleanup, production QA, and go-live.
+4. Phase 4: 30–45 day cleanup, production QA, and go-live.
 
 ## Phase 1 Gate
 
-Before starting Phase 2, verify all items live:
+Before starting Phase 2, verify all items in a non-production Supabase project:
 
-1. Email signup creates exactly one shop for the owner.
-2. Email confirmation signup creates the shop after the owner confirms and logs in.
-3. Owner login loads the correct shop name and protected `/owner/dashboard`.
-4. Logout clears the owner session and redirects to `/owner/login`.
-5. Owner A cannot read or update Owner B's shops or related tables.
-6. Worker mobile/PIN RPC logs in only an active worker with the correct PIN.
-7. Invalid mobile/PIN returns no worker record.
-8. Worker logout clears `sessionStorage` and requires login again.
-9. Entry screen exposes no public Super Admin link.
-10. No browser console or Supabase RLS errors occur.
+1. Email signup and confirmation create exactly one owner shop, including recovery if the first shop creation failed.
+2. Owner login, logout, session restoration, and the protected owner route work.
+3. Owner A and Owner B cannot read or change each other's shop-related data through direct API calls.
+4. A valid active worker can sign in; invalid credentials, inactive workers, duplicate cross-shop matches, and rate-limited attempts are rejected.
+5. Worker sessions restore only after server validation, expire after 12 hours, and are revoked on logout.
+6. Only explicitly allowlisted Auth users can sign in to the protected Super Admin route.
+7. Anonymous clients cannot access tenant tables, PIN hashes, worker sessions, login-attempt records, or the admin allowlist.
+8. No browser console or Supabase RLS errors occur.
 
-Example test worker provision:
+Provision test owners, workers, and admin accounts only in a dedicated non-production project. Hash any test PIN in SQL; never store or send plaintext PINs to the frontend:
 
 ```sql
 insert into public.workers (
@@ -101,3 +138,5 @@ insert into public.workers (
   true
 );
 ```
+
+After applying the corrective migration in that non-production project, run `supabase/tests/phase1_catalog_checks.sql` in the SQL Editor. It checks RLS flags, least-privilege grants, PIN-hash secrecy, history-preserving foreign keys, private auth tables, and required policy/function presence. It does not replace the two-owner direct-API test or the live login/logout flows; those must be exercised with dedicated test accounts.

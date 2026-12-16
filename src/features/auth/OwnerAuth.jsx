@@ -2,13 +2,16 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
 import { useAuth } from '../../auth/useAuth'
-import { isSupabaseConfigured } from '../../lib/supabase'
+import { isSupabaseConfigured, supabaseConfigError } from '../../lib/supabase'
 
 export default function OwnerAuth({ mode }) {
   const navigate = useNavigate()
   const { loginOwner, signupOwner } = useAuth()
   const isSignup = mode === 'signup'
   const [shopName, setShopName] = useState('')
+  const [displayShopName, setDisplayShopName] = useState(() => (
+    mode === 'login' ? localStorage.getItem('tallygo_shop_name') || '' : ''
+  ))
   const [businessType, setBusinessType] = useState('shop')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -21,27 +24,38 @@ export default function OwnerAuth({ mode }) {
     setError('')
     setNotice('')
 
+    if (isSignup && shopName.trim().length < 2) {
+      setError('Business name must contain at least 2 non-space characters.')
+      return
+    }
+
     if (!isSupabaseConfigured) {
-      setError('Supabase configuration missing. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.')
+      setError(supabaseConfigError)
       return
     }
 
     setSubmitting(true)
     try {
       if (isSignup) {
-        await signupOwner({ email, password, shopName: shopName.trim(), businessType })
+        const result = await signupOwner({ email, password, shopName: shopName.trim(), businessType })
+        const workspaceName = result.shop?.shop_name || shopName.trim()
+        localStorage.setItem('tallygo_shop_name', workspaceName)
+        setDisplayShopName(workspaceName)
+        if (result.requiresConfirmation) {
+          setNotice('Account created. Confirm your email, then sign in to open your workspace.')
+          return
+        }
         navigate('/owner/dashboard', { replace: true })
       } else {
-        await loginOwner(email, password)
+        const account = await loginOwner(email, password)
+        const workspaceName = account.shop.shop_name
+        localStorage.setItem('tallygo_shop_name', workspaceName)
+        setDisplayShopName(workspaceName)
         navigate('/owner/dashboard', { replace: true })
       }
     } catch (caughtError) {
       const message = caughtError?.message || 'Authentication failed.'
       setError(message)
-      if (isSignup && message.toLowerCase().includes('confirm')) {
-        setNotice(message)
-        setError('')
-      }
     } finally {
       setSubmitting(false)
     }
@@ -54,6 +68,11 @@ export default function OwnerAuth({ mode }) {
           <div className="mb-6 flex justify-center"><CodexLogo /></div>
         ) : (
           <div className="mb-6"><CodexLogo compact /></div>
+        )}
+        {displayShopName && (
+          <p className="mb-3 text-center font-heading text-lg font-bold text-obsidian">
+            {displayShopName}
+          </p>
         )}
         <h1 className="font-heading text-[22px] font-bold text-obsidian">
           {isSignup ? 'Create owner workspace' : 'Owner login'}

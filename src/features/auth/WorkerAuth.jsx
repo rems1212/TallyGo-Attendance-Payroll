@@ -1,10 +1,25 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
-import { isSupabaseConfigured, supabase } from '../../lib/supabase'
+import { isSupabaseConfigured, supabase, supabaseConfigError } from '../../lib/supabase'
+
+async function getWorkerAuthError(error) {
+  const response = error?.context
+  if (response instanceof Response) {
+    try {
+      const payload = await response.clone().json()
+      if (typeof payload?.error === 'string') return payload.error
+    } catch {
+      return error?.message || 'Worker login failed.'
+    }
+  }
+  return error?.message || 'Worker login failed.'
+}
 
 export default function WorkerAuth() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const [shopName, setShopName] = useState(() => localStorage.getItem('tallygo_shop_name') || '')
   const [mobile, setMobile] = useState('')
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
@@ -15,7 +30,7 @@ export default function WorkerAuth() {
     setError('')
 
     if (!isSupabaseConfigured) {
-      setError('Supabase configuration missing.')
+      setError(supabaseConfigError)
       return
     }
 
@@ -27,26 +42,20 @@ export default function WorkerAuth() {
 
     setSubmitting(true)
     try {
-      const { data, error: rpcError } = await supabase.rpc('verify_worker_pin', {
-        p_mobile: normalizedMobile,
-        p_pin: pin,
+      const { data, error: invokeError } = await supabase.functions.invoke('worker-auth', {
+        body: { action: 'login', mobile: normalizedMobile, pin },
       })
-      if (rpcError) throw rpcError
-      if (!data || data.length === 0) {
-        setError('Invalid mobile number or PIN.')
-        return
-      }
+      if (invokeError) throw invokeError
+      if (!data?.token) throw new Error('Worker login returned an invalid session.')
 
-      const worker = data[0]
-      sessionStorage.setItem('tallygo_worker_session', JSON.stringify({
-        worker_id: worker.worker_id,
-        shop_id: worker.shop_id,
-        worker_name: worker.worker_name,
-        shop_name: worker.shop_name,
-      }))
-      navigate('/staff/dashboard', { replace: true })
+      sessionStorage.setItem('tallygo_worker_token', data.token)
+      if (data.worker?.shop_name) {
+        localStorage.setItem('tallygo_shop_name', data.worker.shop_name)
+        setShopName(data.worker.shop_name)
+      }
+      navigate(data.camera_required ? '/staff/camera' : '/staff/dashboard', { replace: true })
     } catch (caughtError) {
-      setError(caughtError?.message || 'Worker login failed.')
+      setError(await getWorkerAuthError(caughtError))
     } finally {
       setSubmitting(false)
     }
@@ -57,9 +66,16 @@ export default function WorkerAuth() {
       <section className="w-full max-w-md rounded-card border border-slate-200 bg-white p-6 shadow-card sm:p-8">
         <div className="mb-5"><CodexLogo compact /></div>
         <div className="mb-6 text-center">
-          <p className="text-sm font-semibold text-slate-500">Assigned workplace</p>
+          <p className="font-heading text-lg font-bold text-obsidian">
+            {shopName || 'Assigned workplace'}
+          </p>
           <h1 className="mt-1 font-heading text-[20px] font-bold text-obsidian">Staff login</h1>
         </div>
+        {location.state?.logoutWarning && (
+          <p role="status" className="mb-4 rounded-control border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            Signed out on this device. Server session revocation failed: {location.state.logoutWarning}
+          </p>
+        )}
         <form className="space-y-4" onSubmit={submit}>
           <label className="field-label">
             Mobile number
