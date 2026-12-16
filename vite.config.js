@@ -22,7 +22,10 @@ export default defineConfig(({ mode }) => {
     throw new Error(`Refusing to bundle a privileged Supabase key from ${privilegedVariable[0]}.`)
   }
 
+  const base = mode === 'github-pages' ? '/TallyGo-Attendance-Payroll/' : '/'
+
   return {
+    base,
     plugins: [
       react(),
       VitePWA({
@@ -35,10 +38,10 @@ export default defineConfig(({ mode }) => {
           theme_color: '#0B0D12',
           background_color: '#F4F6FA',
           display: 'standalone',
-          start_url: '/',
+          start_url: base,
           icons: [
-            { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
-            { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }
+            { src: `${base}icon-192.png`, sizes: '192x192', type: 'image/png' },
+            { src: `${base}icon-512.png`, sizes: '512x512', type: 'image/png' }
           ]
         },
         workbox: {
