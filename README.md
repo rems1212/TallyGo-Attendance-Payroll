@@ -25,6 +25,8 @@ React PWA for owner and worker authentication, shop setup, geofenced attendance,
 
 The repository deploys through `.github/workflows/deploy-pages.yml`. Set the repository's Pages source to **GitHub Actions** and add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as Actions secrets. Pushes to `main` build the app in `github-pages` mode and publish `dist`; routes use hash URLs so refreshing a nested route works on GitHub Pages. Never add Supabase service-role or secret keys to Actions secrets used by the frontend.
 
+For owner email confirmation, set the Supabase Auth Site URL to `https://rems1212.github.io/TallyGo-Attendance-Payroll/` and add that same URL to the allowed Redirect URLs without removing existing development or production entries. Owner signup explicitly redirects to the current deployment base URL.
+
 ## Supabase Migrations
 
 - `202612150001_initial_schema.sql`: initial shops, workers, attendance, advances, and holidays schema.

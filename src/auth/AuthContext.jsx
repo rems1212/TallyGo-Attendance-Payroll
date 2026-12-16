@@ -126,7 +126,10 @@ export function AuthProvider({ children }) {
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
-      options: { data: { shop_name: shopName, business_type: businessType } },
+      options: {
+        data: { shop_name: shopName, business_type: businessType },
+        emailRedirectTo: new URL(import.meta.env.BASE_URL, window.location.origin).href,
+      },
     })
     if (error) throw error
     if (!data.user) throw new Error('Account creation did not return a user.')

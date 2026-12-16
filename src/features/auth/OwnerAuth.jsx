@@ -42,7 +42,7 @@ export default function OwnerAuth({ mode }) {
         localStorage.setItem('tallygo_shop_name', workspaceName)
         setDisplayShopName(workspaceName)
         if (result.requiresConfirmation) {
-          setNotice('Account created. Confirm your email, then sign in to open your workspace.')
+          setNotice('A confirmation link has been sent to your email. Please check your inbox or spam folder, confirm your email, then sign in to open your workspace.')
           return
         }
         navigate('/owner/dashboard', { replace: true })
