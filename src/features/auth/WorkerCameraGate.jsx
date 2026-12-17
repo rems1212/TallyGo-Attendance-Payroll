@@ -82,7 +82,7 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
     async function startCamera() {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 1280 } },
           audio: false,
         })
         if (!active) {
@@ -232,7 +232,7 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
           <h1 className="mt-1 font-heading text-xl font-bold text-obsidian">{worker.shop_name}</h1>
           {isClockOut && <p className="mt-1 text-xs text-slate-500">Clock-out location is recorded for the attendance log; no distance limit applies.</p>}
         </div>
-        <video ref={videoRef} muted playsInline className="aspect-[4/3] w-full rounded-control bg-obsidian object-cover" />
+        <video ref={videoRef} muted playsInline className="h-[min(70vh,640px)] min-h-[360px] max-h-[640px] w-full rounded-control bg-obsidian object-contain" />
         {error && (
           <p role="alert" className="mt-4 rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}

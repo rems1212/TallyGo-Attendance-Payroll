@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Icon from '../../components/ui/Icon'
+import AmountRangeFilter from '../../components/ui/AmountRangeFilter'
+import ListPagination from '../../components/ui/ListPagination'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import {
@@ -14,8 +16,10 @@ import {
   formatDuration,
 } from '../../utils/payroll'
 import { getIndiaDate } from '../../utils/date'
+import { matchesAmountRange, paginateItems } from '../../utils/listFilters'
 
 const workerColumns = 'id,shop_id,name,mobile,monthly_salary,per_day_rate,piece_rate,is_active,created_at,updated_at'
+const listPageSize = 8
 
 const tabs = [
   ['dashboard', 'Dashboard', 'dashboard'],
@@ -103,14 +107,16 @@ function AutoClockOutBadge() {
 export default function OwnerDashboard() {
   const { ownerShop, logoutOwner, refreshAccount, session } = useAuth()
   const navigate = useNavigate()
+  const today = getIndiaDate()
+  const currentMonth = today.slice(0, 7)
   const [tab, setTab] = useState('dashboard')
   const [shop, setShop] = useState(ownerShop || {})
-  const [selectedMonth, setSelectedMonth] = useState(() => getIndiaDate().slice(0, 7))
-  const [attendanceDateFilter, setAttendanceDateFilter] = useState('')
+  const [selectedMonth, setSelectedMonth] = useState(currentMonth)
+  const [attendanceDateFilter, setAttendanceDateFilter] = useState(today)
   const [attendanceTypeFilter, setAttendanceTypeFilter] = useState('all')
   const [year, month] = selectedMonth.split('-').map(Number)
-  const currentDate = new Date(year, month - 1, 1)
-  const monthLabel = currentDate.toLocaleString('en-IN', { month: 'long', year: 'numeric' })
+  const periodDate = new Date(year, month - 1, 1)
+  const monthLabel = periodDate.toLocaleString('en-IN', { month: 'long', year: 'numeric' })
   const [moreOpen, setMoreOpen] = useState(false)
   const [workers, setWorkers] = useState([])
   const [attendance, setAttendance] = useState([])
@@ -121,6 +127,27 @@ export default function OwnerDashboard() {
   const [qrCodes, setQrCodes] = useState([])
   const [selfieUrls, setSelfieUrls] = useState({})
   const [workerSearch, setWorkerSearch] = useState('')
+  const [workerAmountMin, setWorkerAmountMin] = useState('')
+  const [workerAmountMax, setWorkerAmountMax] = useState('')
+  const [workerPage, setWorkerPage] = useState(1)
+  const [attendanceSearch, setAttendanceSearch] = useState('')
+  const [attendanceAmountMin, setAttendanceAmountMin] = useState('')
+  const [attendanceAmountMax, setAttendanceAmountMax] = useState('')
+  const [attendancePage, setAttendancePage] = useState(1)
+  const [advanceSearch, setAdvanceSearch] = useState('')
+  const [advanceDateFilter, setAdvanceDateFilter] = useState(today)
+  const [advanceAmountMin, setAdvanceAmountMin] = useState('')
+  const [advanceAmountMax, setAdvanceAmountMax] = useState('')
+  const [advancePage, setAdvancePage] = useState(1)
+  const [holidaySearch, setHolidaySearch] = useState('')
+  const [holidayDateFilter, setHolidayDateFilter] = useState(today)
+  const [holidayPage, setHolidayPage] = useState(1)
+  const [qrSearch, setQrSearch] = useState('')
+  const [qrPage, setQrPage] = useState(1)
+  const [payrollSearch, setPayrollSearch] = useState('')
+  const [payrollAmountMin, setPayrollAmountMin] = useState('')
+  const [payrollAmountMax, setPayrollAmountMax] = useState('')
+  const [payrollPage, setPayrollPage] = useState(1)
   const [selectedWorker, setSelectedWorker] = useState(null)
   const [selectedQr, setSelectedQr] = useState(null)
   const [qrImageState, setQrImageState] = useState({ id: null, url: '' })
@@ -153,17 +180,21 @@ export default function OwnerDashboard() {
   const [payoutForm, setPayoutForm] = useState({
     id: null,
     workerId: '',
-    periodStart: getIndiaDate().slice(0, 7),
-    periodEnd: getIndiaDate().slice(0, 7),
-    payoutDate: getIndiaDate(),
+    periodStart: currentMonth,
+    periodEnd: currentMonth,
+    payoutDate: today,
     amount: '',
     paymentMode: 'cash',
     note: '',
   })
   const [payoutSearch, setPayoutSearch] = useState('')
   const [payoutWorkerFilter, setPayoutWorkerFilter] = useState('all')
-  const [payoutMonthFilter, setPayoutMonthFilter] = useState('')
+  const [payoutMonthFilter, setPayoutMonthFilter] = useState(currentMonth)
   const [payoutModeFilter, setPayoutModeFilter] = useState('all')
+  const [payoutDateFilter, setPayoutDateFilter] = useState(today)
+  const [payoutAmountMin, setPayoutAmountMin] = useState('')
+  const [payoutAmountMax, setPayoutAmountMax] = useState('')
+  const [payoutPage, setPayoutPage] = useState(1)
   const [slipBusyWorker, setSlipBusyWorker] = useState('')
   const [holidayForm, setHolidayForm] = useState({
     date: getIndiaDate(),
@@ -1073,7 +1104,6 @@ export default function OwnerDashboard() {
     })
   }, [workers, attendance, holidays, advances, salaryPayouts, shop.salary_basis, shop.shift_start, shop.shift_end, shop.shift_hours, shop.late_allowance_minutes, selectedMonth, year, month])
 
-  const today = getIndiaDate()
   const todayAttendance = todayAttendanceData
   const presentToday = todayAttendance.filter((item) => item.status === 'present').length
   const lateToday = todayAttendance.filter((item) => calculateLateMinutes(
@@ -1103,24 +1133,62 @@ export default function OwnerDashboard() {
     const day = String(index + 1).padStart(2, '0')
     return `${selectedMonth}-${day}`
   })
-  const attendanceRows = attendance.filter((record) => (
+  const attendanceRows = attendance.filter((record) => {
+    const worker = workers.find((entry) => entry.id === record.worker_id)
+    const query = attendanceSearch.trim().toLowerCase()
+    const matchesSearch = !query || `${worker?.name || ''} ${worker?.mobile || ''} ${record.att_date} ${record.status} ${record.auto_clock_out ? 'auto clock-out missed' : ''} ${record.check_in_time || ''} ${record.check_out_time || ''} ${record.earned_amount || 0} ${record.overtime_amt || 0}`.toLowerCase().includes(query)
+    return (
     record.att_date.slice(0, 7) === selectedMonth &&
     (!attendanceDateFilter || record.att_date === attendanceDateFilter) &&
-    (attendanceTypeFilter === 'all' || (attendanceTypeFilter === 'auto' && record.auto_clock_out))
-  ))
+    (attendanceTypeFilter === 'all' || (attendanceTypeFilter === 'auto' && record.auto_clock_out)) &&
+    matchesAmountRange(getAttendanceNet(record, worker), attendanceAmountMin, attendanceAmountMax) &&
+    matchesSearch
+    )
+  })
 
   const filteredPayouts = salaryPayouts.filter((payout) => {
     const worker = workers.find((item) => item.id === payout.worker_id)
     const query = payoutSearch.trim().toLowerCase()
-    const matchesSearch = !query || `${worker?.name || ''} ${worker?.mobile || ''} ${payout.note || ''} ${payout.payment_mode}`.toLowerCase().includes(query)
+    const matchesSearch = !query || `${worker?.name || ''} ${worker?.mobile || ''} ${payout.note || ''} ${payout.payment_mode} ${payout.amount} ${payout.payout_date} ${payout.period_start} ${payout.period_end}`.toLowerCase().includes(query)
     const matchesWorker = payoutWorkerFilter === 'all' || payout.worker_id === payoutWorkerFilter
     const matchesMode = payoutModeFilter === 'all' || payout.payment_mode === payoutModeFilter
+    const matchesDate = !payoutDateFilter || payout.payout_date === payoutDateFilter
     const matchesMonth = !payoutMonthFilter || (
       payout.payout_date.slice(0, 7) === payoutMonthFilter ||
       (payout.period_start.slice(0, 7) <= payoutMonthFilter && payout.period_end.slice(0, 7) >= payoutMonthFilter)
     )
-    return matchesSearch && matchesWorker && matchesMode && matchesMonth
+    return matchesSearch && matchesWorker && matchesMode && matchesMonth && matchesDate &&
+      matchesAmountRange(payout.amount, payoutAmountMin, payoutAmountMax)
   })
+  const filteredWorkers = workers.filter((worker) => (
+    `${worker.name} ${worker.mobile}`.toLowerCase().includes(workerSearch.trim().toLowerCase()) &&
+    matchesAmountRange(worker.monthly_salary, workerAmountMin, workerAmountMax)
+  ))
+  const filteredAdvances = advances.filter((advance) => {
+    const worker = workers.find((entry) => entry.id === advance.worker_id)
+    const query = advanceSearch.trim().toLowerCase()
+    return (!advanceDateFilter || advance.adv_date === advanceDateFilter) &&
+      (!query || `${worker?.name || ''} ${worker?.mobile || ''} ${advance.adv_date} ${advance.note || ''} ${advance.amount}`.toLowerCase().includes(query)) &&
+      matchesAmountRange(advance.amount, advanceAmountMin, advanceAmountMax)
+  })
+  const filteredHolidays = holidays.filter((holiday) => (
+    (!holidayDateFilter || holiday.holiday_date === holidayDateFilter) &&
+    `${holiday.title} ${holiday.holiday_date} ${holiday.is_paid_holiday ? 'paid' : 'working'}`.toLowerCase().includes(holidaySearch.trim().toLowerCase())
+  ))
+  const filteredQrCodes = qrCodes.filter((qr) => (
+    `${qr.title} ${qr.content}`.toLowerCase().includes(qrSearch.trim().toLowerCase())
+  ))
+  const filteredPayrollRows = payrollRows.filter((row) => (
+    `${row.worker.name} ${row.worker.mobile}`.toLowerCase().includes(payrollSearch.trim().toLowerCase()) &&
+    matchesAmountRange(row.net, payrollAmountMin, payrollAmountMax)
+  ))
+  const pagedWorkers = paginateItems(filteredWorkers, workerPage, listPageSize)
+  const pagedAttendance = paginateItems(attendanceRows, attendancePage, listPageSize)
+  const pagedAdvances = paginateItems(filteredAdvances, advancePage, listPageSize)
+  const pagedPayouts = paginateItems(filteredPayouts, payoutPage, listPageSize)
+  const pagedHolidays = paginateItems(filteredHolidays, holidayPage, listPageSize)
+  const pagedQrCodes = paginateItems(filteredQrCodes, qrPage, listPageSize)
+  const pagedPayrollRows = paginateItems(filteredPayrollRows, payrollPage, listPageSize)
 
   function downloadPayrollCsv() {
     const header = ['Worker', 'Mobile', 'Present Days', 'Paid Holidays', 'Half Days', 'Late Duration', 'Worked Duration', 'Early Going Count', 'Early Leave Duration', 'Early Going Earnings Impact', 'Earned Salary', 'Auto Clock-Outs', 'Per Day', 'Per Minute', 'Pieces', 'Overtime Duration', 'Overtime Pay', 'Carry Forward', 'Advances This Month', 'Salary Paid This Month', 'Cumulative Salary Paid', 'Net Outstanding']
@@ -1221,9 +1289,15 @@ export default function OwnerDashboard() {
                   <h2 className="mt-1 font-heading text-xl font-bold text-obsidian">{monthLabel}</h2>
                 </div>
                 <label className="field-label w-full sm:w-52">Month
-                  <input className="field-input" type="month" value={selectedMonth} onChange={(event) => { if (event.target.value) { setSelectedMonth(event.target.value); setAttendanceDateFilter('') } }} />
+                  <input className="field-input" type="month" value={selectedMonth} max={currentMonth} onChange={(event) => {
+                    if (event.target.value && event.target.value <= currentMonth) {
+                      setSelectedMonth(event.target.value)
+                      setAttendanceDateFilter('')
+                      setAttendancePage(1)
+                      setPayrollPage(1)
+                    }
+                  }} />
                 </label>
-                {tab === 'attendance' && <button type="button" className="btn-secondary min-h-12" onClick={() => { setSelectedMonth(today.slice(0, 7)); setAttendanceDateFilter(today) }}>Today</button>}
               </div>
             )}
 
@@ -1329,14 +1403,27 @@ export default function OwnerDashboard() {
                   <button type="submit" className="btn-primary mt-4 w-full">Save Worker</button>
                 </form>
                 <div className="space-y-4">
-                  <label className="field-label">Search workers
-                    <input className="field-input" type="search" placeholder="Name or mobile number" value={workerSearch} onChange={(event) => setWorkerSearch(event.target.value)} />
-                  </label>
+                  <div className="rounded-card border border-slate-200 bg-white p-4 shadow-card">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-semibold text-obsidian">{filteredWorkers.length} worker{filteredWorkers.length === 1 ? '' : 's'}</h3>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="field-label">Search workers
+                        <input className="field-input" type="search" placeholder="Name or mobile number" value={workerSearch} onChange={(event) => { setWorkerSearch(event.target.value); setWorkerPage(1) }} />
+                      </label>
+                      <AmountRangeFilter
+                        minimum={workerAmountMin}
+                        maximum={workerAmountMax}
+                        onMinimumChange={(value) => { setWorkerAmountMin(value); setWorkerPage(1) }}
+                        onMaximumChange={(value) => { setWorkerAmountMax(value); setWorkerPage(1) }}
+                      />
+                    </div>
+                  </div>
                   <div className="overflow-hidden rounded-card border border-slate-200 bg-white shadow-card">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
                       <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-4">Worker</th><th className="p-4">Mobile</th><th className="p-4">Salary</th><th className="p-4">Status</th><th className="p-4">Actions</th></tr></thead>
-                      <tbody>{workers.filter((worker) => `${worker.name} ${worker.mobile}`.toLowerCase().includes(workerSearch.toLowerCase())).map((worker) => (
+                      <tbody>{pagedWorkers.map((worker) => (
                         <tr className="border-t border-slate-100" key={worker.id}>
                           <td className="p-4 font-semibold">{worker.name}</td><td className="p-4 tabular-nums">{worker.mobile}</td><td className="p-4 tabular-nums">{formatMoney(worker.monthly_salary)}</td>
                           <td className="p-4"><span className={`rounded-full px-2 py-1 text-xs ${worker.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{worker.is_active ? 'Active' : 'Inactive'}</span></td>
@@ -1345,6 +1432,8 @@ export default function OwnerDashboard() {
                       ))}</tbody>
                     </table>
                   </div>
+                  {!filteredWorkers.length && <p className="p-5 text-sm text-slate-500">No workers match these filters.</p>}
+                  <div className="px-4"><ListPagination page={workerPage} pageSize={listPageSize} total={filteredWorkers.length} onPageChange={setWorkerPage} label="workers" /></div>
                 </div>
                 {workerDetail && selectedWorker && (
                   <div className="rounded-card border border-slate-200 bg-white p-5 shadow-card">
@@ -1409,16 +1498,36 @@ export default function OwnerDashboard() {
 
             {tab === 'attendance' && (
               <div className="space-y-5">
-                <div className="flex flex-wrap gap-3">
+                <div className="grid gap-3 rounded-card border border-slate-200 bg-white p-4 shadow-card sm:grid-cols-2 xl:grid-cols-4">
                   <label className="field-label block w-full max-w-xs">Filter by date
-                    <input className="field-input" type="date" value={attendanceDateFilter} onChange={(event) => { setAttendanceDateFilter(event.target.value); if (event.target.value) setSelectedMonth(event.target.value.slice(0, 7)) }} />
+                    <input className="field-input" type="date" value={attendanceDateFilter} max={today} onChange={(event) => {
+                      const value = event.target.value
+                      if (value > today) return
+                      setAttendanceDateFilter(value)
+                      if (value) setSelectedMonth(value.slice(0, 7))
+                      setAttendancePage(1)
+                    }} />
                   </label>
                   <label className="field-label block w-full max-w-xs">Clock-out type
-                    <select className="field-input" value={attendanceTypeFilter} onChange={(event) => setAttendanceTypeFilter(event.target.value)}>
+                    <select className="field-input" value={attendanceTypeFilter} onChange={(event) => { setAttendanceTypeFilter(event.target.value); setAttendancePage(1) }}>
                       <option value="all">All attendance</option>
                       <option value="auto">Auto Clock-Out • Missed</option>
                     </select>
                   </label>
+                  <label className="field-label">Search
+                    <input className="field-input" type="search" value={attendanceSearch} onChange={(event) => { setAttendanceSearch(event.target.value); setAttendancePage(1) }} placeholder="Worker, status, date, time…" />
+                  </label>
+                  <AmountRangeFilter
+                    minimum={attendanceAmountMin}
+                    maximum={attendanceAmountMax}
+                    onMinimumChange={(value) => { setAttendanceAmountMin(value); setAttendancePage(1) }}
+                    onMaximumChange={(value) => { setAttendanceAmountMax(value); setAttendancePage(1) }}
+                  />
+                  <div className="flex items-end gap-2 sm:col-span-2 xl:col-span-4">
+                    <button type="button" className="btn-secondary min-h-11" onClick={() => { setSelectedMonth(currentMonth); setAttendanceDateFilter(today); setAttendancePage(1) }}>Today</button>
+                    <button type="button" className="btn-secondary min-h-11" onClick={() => { setAttendanceDateFilter(''); setAttendancePage(1) }}>All dates this month</button>
+                    <span className="self-center text-xs text-slate-500">{attendanceRows.length} matching records</span>
+                  </div>
                 </div>
                 <form className="rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveAttendance}>
                   <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-heading text-lg font-bold text-obsidian">{attendanceForm.id ? 'Edit attendance' : 'Manual attendance'}</h2><p className="mt-1 text-sm text-slate-500">Add or correct a worker record. Clock times are optional for absent/holiday records.</p></div>{attendanceForm.id && <button type="button" className="text-sm font-semibold text-slate-500" onClick={() => setAttendanceForm({ id: null, workerId: '', date: getIndiaDate(), checkIn: '', checkOut: '', status: 'present', pieces: '0', overtimeMinutes: '0', autoClockOut: false })}>Cancel edit</button>}</div>
@@ -1436,7 +1545,7 @@ export default function OwnerDashboard() {
                 </form>
 
                 <div className="space-y-3 md:hidden">
-                  {attendanceRows.map((item) => {
+                  {pagedAttendance.map((item) => {
                     const worker = workers.find((entry) => entry.id === item.worker_id)
                     const lateMinutes = calculateLateMinutes(item.check_in_time, item.att_date, shop.shift_start, Number(shop.late_allowance_minutes ?? 30))
                     const dailyNet = getAttendanceNet(item, worker)
@@ -1451,14 +1560,14 @@ export default function OwnerDashboard() {
                       <div className="mt-3 flex justify-end gap-4 text-sm"><button type="button" className="font-semibold text-cobalt" onClick={() => editAttendance(item)}>Edit</button><button type="button" className="font-semibold text-red-600" onClick={() => deleteAttendance(item)}>Delete</button></div>
                     </article>
                   })}
-                  {!attendanceRows.length && <p className="rounded-card border border-slate-200 bg-white p-6 text-sm text-slate-500">No attendance for this date/period.</p>}
+                  {!attendanceRows.length && <p className="rounded-card border border-slate-200 bg-white p-6 text-sm text-slate-500">No attendance matches these filters.</p>}
                 </div>
 
                 <div className="hidden overflow-hidden rounded-card border border-slate-200 bg-white shadow-card md:block">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
                       <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-4">Photo</th><th className="p-4">Date / Worker</th><th className="p-4">In / Out</th><th className="p-4">Status</th><th className="p-4">Late</th><th className="p-4">Overtime</th><th className="p-4">Actions</th></tr></thead>
-                      <tbody>{attendanceRows.map((item) => {
+                      <tbody>{pagedAttendance.map((item) => {
                         const worker = workers.find((entry) => entry.id === item.worker_id)
                         const lateMinutes = calculateLateMinutes(item.check_in_time, item.att_date, shop.shift_start, Number(shop.late_allowance_minutes ?? 30))
                         const dailyNet = getAttendanceNet(item, worker)
@@ -1472,7 +1581,9 @@ export default function OwnerDashboard() {
                       })}</tbody>
                     </table>
                   </div>
+                  {!attendanceRows.length && <p className="p-5 text-sm text-slate-500">No attendance matches these filters.</p>}
                 </div>
+                <ListPagination page={attendancePage} pageSize={listPageSize} total={attendanceRows.length} onPageChange={setAttendancePage} label="attendance records" />
               </div>
             )}
 
@@ -1486,11 +1597,34 @@ export default function OwnerDashboard() {
                   <label className="field-label mt-4">Note<input className="field-input" value={advanceForm.note} onChange={(event) => setAdvanceForm({ ...advanceForm, note: event.target.value })} /></label>
                   <button type="submit" className="btn-primary mt-4 w-full">Save Advance</button>
                 </form>
-                <div className="overflow-hidden rounded-card border border-slate-200 bg-white shadow-card">
-                  {advances.map((advance) => {
+                <div className="rounded-card border border-slate-200 bg-white p-4 shadow-card">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="field-label">Search advances
+                      <input className="field-input" type="search" value={advanceSearch} onChange={(event) => { setAdvanceSearch(event.target.value); setAdvancePage(1) }} placeholder="Worker, date, note or amount" />
+                    </label>
+                    <label className="field-label">Date
+                      <input className="field-input" type="date" value={advanceDateFilter} max={today} onChange={(event) => { setAdvanceDateFilter(event.target.value); setAdvancePage(1) }} />
+                    </label>
+                    <AmountRangeFilter
+                      minimum={advanceAmountMin}
+                      maximum={advanceAmountMax}
+                      onMinimumChange={(value) => { setAdvanceAmountMin(value); setAdvancePage(1) }}
+                      onMaximumChange={(value) => { setAdvanceAmountMax(value); setAdvancePage(1) }}
+                    />
+                    <div className="flex items-end gap-2">
+                      <button type="button" className="btn-secondary min-h-11" onClick={() => { setAdvanceDateFilter(today); setAdvancePage(1) }}>Today</button>
+                      <button type="button" className="btn-secondary min-h-11" onClick={() => { setAdvanceDateFilter(''); setAdvancePage(1) }}>All dates</button>
+                      <span className="self-center text-xs text-slate-500">{filteredAdvances.length} matching</span>
+                    </div>
+                  </div>
+                  <div className="mt-4 overflow-hidden rounded-control border border-slate-100">
+                  {pagedAdvances.map((advance) => {
                     const worker = workers.find((entry) => entry.id === advance.worker_id)
-                    return <div className="flex items-center justify-between border-b border-slate-100 p-4 text-sm" key={advance.id}><div><p className="font-semibold text-obsidian">{worker?.name || 'Worker'}</p><p className="text-slate-500">{advance.adv_date} · {advance.note || 'Advance'}</p></div><div className="text-right"><p className="font-bold">{formatMoney(advance.amount)}</p>{worker?.mobile && <a className="text-xs font-semibold text-emerald-700" target="_blank" rel="noreferrer" href={`https://wa.me/91${worker.mobile}?text=${encodeURIComponent(`Advance: ${formatMoney(advance.amount)} on ${advance.adv_date}`)}`}>WhatsApp</a>}</div></div>
+                    return <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 text-sm" key={advance.id}><div className="min-w-0"><p className="font-semibold text-obsidian">{worker?.name || 'Worker'}</p><p className="break-words text-slate-500">{advance.adv_date} · {advance.note || 'Advance'}</p></div><div className="text-right"><p className="font-bold">{formatMoney(advance.amount)}</p>{worker?.mobile && <a className="text-xs font-semibold text-emerald-700" target="_blank" rel="noreferrer" href={`https://wa.me/91${worker.mobile}?text=${encodeURIComponent(`Advance: ${formatMoney(advance.amount)} on ${advance.adv_date}`)}`}>WhatsApp</a>}</div></div>
                   })}
+                  {!filteredAdvances.length && <p className="p-5 text-sm text-slate-500">No advances match these filters.</p>}
+                  </div>
+                  <ListPagination page={advancePage} pageSize={listPageSize} total={filteredAdvances.length} onPageChange={setAdvancePage} label="advances" />
                 </div>
               </div>
             )}
@@ -1529,24 +1663,38 @@ export default function OwnerDashboard() {
                     </div>
                     <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                       <label className="field-label sm:col-span-2 xl:col-span-1">Search
-                        <input className="field-input" type="search" value={payoutSearch} onChange={(event) => setPayoutSearch(event.target.value)} placeholder="Worker, mobile, note…" />
+                        <input className="field-input" type="search" value={payoutSearch} onChange={(event) => { setPayoutSearch(event.target.value); setPayoutPage(1) }} placeholder="Worker, mobile, note…" />
                       </label>
                       <label className="field-label">Worker
-                        <select className="field-input" value={payoutWorkerFilter} onChange={(event) => setPayoutWorkerFilter(event.target.value)}>
+                        <select className="field-input" value={payoutWorkerFilter} onChange={(event) => { setPayoutWorkerFilter(event.target.value); setPayoutPage(1) }}>
                           <option value="all">All workers</option>{workers.map((worker) => <option value={worker.id} key={worker.id}>{worker.name}</option>)}
                         </select>
                       </label>
                       <label className="field-label">Month / year
-                        <input className="field-input" type="month" value={payoutMonthFilter} onChange={(event) => setPayoutMonthFilter(event.target.value)} />
+                        <input className="field-input" type="month" value={payoutMonthFilter} max={currentMonth} onChange={(event) => { setPayoutMonthFilter(event.target.value); setPayoutPage(1) }} />
                       </label>
                       <label className="field-label">Payment mode
-                        <select className="field-input" value={payoutModeFilter} onChange={(event) => setPayoutModeFilter(event.target.value)}>
+                        <select className="field-input" value={payoutModeFilter} onChange={(event) => { setPayoutModeFilter(event.target.value); setPayoutPage(1) }}>
                           <option value="all">All modes</option><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option>
                         </select>
                       </label>
+                      <label className="field-label">Payout date
+                        <input className="field-input" type="date" value={payoutDateFilter} max={today} onChange={(event) => { setPayoutDateFilter(event.target.value); setPayoutPage(1) }} />
+                      </label>
+                      <AmountRangeFilter
+                        minimum={payoutAmountMin}
+                        maximum={payoutAmountMax}
+                        onMinimumChange={(value) => { setPayoutAmountMin(value); setPayoutPage(1) }}
+                        onMaximumChange={(value) => { setPayoutAmountMax(value); setPayoutPage(1) }}
+                        className="sm:col-span-2"
+                      />
+                      <div className="flex items-end gap-2 sm:col-span-2">
+                        <button type="button" className="btn-secondary min-h-11" onClick={() => { setPayoutMonthFilter(currentMonth); setPayoutDateFilter(today); setPayoutPage(1) }}>Today</button>
+                        <button type="button" className="btn-secondary min-h-11" onClick={() => { setPayoutMonthFilter(''); setPayoutDateFilter(''); setPayoutPage(1) }}>All dates</button>
+                      </div>
                     </div>
                     <div className="mt-4 space-y-3 md:hidden">
-                      {filteredPayouts.map((payout) => {
+                      {pagedPayouts.map((payout) => {
                         const worker = workers.find((item) => item.id === payout.worker_id)
                         const period = payout.period_start === payout.period_end
                           ? payout.period_start.slice(0, 7)
@@ -1562,7 +1710,7 @@ export default function OwnerDashboard() {
                     <div className="mt-4 hidden overflow-x-auto md:block">
                       <table className="w-full text-left text-sm">
                         <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-3">Worker</th><th className="p-3">Payout date</th><th className="p-3">Period covered</th><th className="p-3">Amount</th><th className="p-3">Mode / note</th><th className="p-3">Actions</th></tr></thead>
-                        <tbody>{filteredPayouts.map((payout) => {
+                        <tbody>{pagedPayouts.map((payout) => {
                           const worker = workers.find((item) => item.id === payout.worker_id)
                           const period = payout.period_start === payout.period_end
                             ? payout.period_start.slice(0, 7)
@@ -1575,6 +1723,7 @@ export default function OwnerDashboard() {
                       </table>
                       {!filteredPayouts.length && <p className="p-5 text-sm text-slate-500">No salary payouts match these filters.</p>}
                     </div>
+                    <ListPagination page={payoutPage} pageSize={listPageSize} total={filteredPayouts.length} onPageChange={setPayoutPage} label="salary payouts" />
                   </div>
                 </div>
               </div>
@@ -1592,14 +1741,29 @@ export default function OwnerDashboard() {
                   <label className="mt-7 flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={holidayForm.isPaidHoliday} onChange={(event) => setHolidayForm({ ...holidayForm, isPaidHoliday: event.target.checked })} /> Paid holiday</label>
                   <button type="submit" className="btn-primary sm:col-span-4">Add Holiday</button>
                 </form>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <label className="field-label">Search holidays
+                    <input className="field-input" type="search" value={holidaySearch} onChange={(event) => { setHolidaySearch(event.target.value); setHolidayPage(1) }} placeholder="Holiday name, date or paid status" />
+                  </label>
+                  <label className="field-label">Date
+                    <input className="field-input" type="date" value={holidayDateFilter} onChange={(event) => { setHolidayDateFilter(event.target.value); setHolidayPage(1) }} />
+                  </label>
+                  <div className="flex items-end gap-2 sm:col-span-2">
+                    <button type="button" className="btn-secondary min-h-11" onClick={() => { setHolidayDateFilter(today); setHolidayPage(1) }}>Today</button>
+                    <button type="button" className="btn-secondary min-h-11" onClick={() => { setHolidayDateFilter(''); setHolidayPage(1) }}>All dates</button>
+                    <span className="self-center text-xs text-slate-500">{filteredHolidays.length} matching holidays</span>
+                  </div>
+                </div>
                 <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {holidays.map((holiday) => (
+                  {pagedHolidays.map((holiday) => (
                     <button type="button" key={holiday.id} onClick={() => toggleHoliday(holiday)} className={`flex min-h-16 items-center justify-between rounded-control border p-3 text-left ${holiday.is_paid_holiday ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-white'}`}>
-                      <div><p className="font-semibold text-obsidian">{holiday.title}</p><p className="text-xs text-slate-500">{holiday.holiday_date}</p></div>
-                      <span className={`text-xs font-bold ${holiday.is_paid_holiday ? 'text-emerald-700' : 'text-slate-500'}`}>{holiday.is_paid_holiday ? 'PAID ON' : 'WORKING'}</span>
+                      <div className="min-w-0"><p className="break-words font-semibold text-obsidian">{holiday.title}</p><p className="text-xs text-slate-500">{holiday.holiday_date}</p></div>
+                      <span className={`shrink-0 text-xs font-bold ${holiday.is_paid_holiday ? 'text-emerald-700' : 'text-slate-500'}`}>{holiday.is_paid_holiday ? 'PAID ON' : 'WORKING'}</span>
                     </button>
                   ))}
+                  {!filteredHolidays.length && <p className="rounded-control bg-slate-50 p-5 text-sm text-slate-500">No holidays match these filters.</p>}
                 </div>
+                <ListPagination page={holidayPage} pageSize={listPageSize} total={filteredHolidays.length} onPageChange={setHolidayPage} label="holidays" />
               </div>
             )}
 
@@ -1614,14 +1778,20 @@ export default function OwnerDashboard() {
                     {qrForm.id && <button type="button" className="mt-3 min-h-10 w-full text-sm font-semibold text-slate-500" onClick={() => setQrForm({ id: null, title: '', content: '' })}>Cancel edit</button>}
                   </form>
                   <div className="rounded-card border border-slate-200 bg-white p-4 shadow-card">
-                    <h3 className="font-bold text-obsidian">Saved QR codes</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <h3 className="font-bold text-obsidian">Saved QR codes ({filteredQrCodes.length})</h3>
+                    </div>
+                    <label className="field-label mt-3">Search QR codes
+                      <input className="field-input" type="search" value={qrSearch} onChange={(event) => { setQrSearch(event.target.value); setQrPage(1) }} placeholder="Label or link/text" />
+                    </label>
                     <div className="mt-3 divide-y divide-slate-100">
-                      {qrCodes.map((qr) => <div className="flex items-center justify-between gap-3 py-3" key={qr.id}>
+                      {pagedQrCodes.map((qr) => <div className="flex items-center justify-between gap-3 py-3" key={qr.id}>
                         <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setSelectedQr(qr)}><span className="block truncate text-sm font-semibold text-obsidian">{qr.title}</span><span className="block truncate text-xs text-slate-500">{qr.content}</span></button>
                         <div className="flex gap-2"><button type="button" className="text-xs font-bold text-cobalt" onClick={() => { setQrForm({ id: qr.id, title: qr.title, content: qr.content }); setSelectedQr(qr) }}>Edit</button><button type="button" className="text-xs font-bold text-red-600" onClick={() => deleteQrCode(qr)}>Delete</button></div>
                       </div>)}
-                      {!qrCodes.length && <p className="py-3 text-sm text-slate-500">No QR codes added yet.</p>}
+                      {!filteredQrCodes.length && <p className="py-3 text-sm text-slate-500">No QR codes match this search.</p>}
                     </div>
+                    <ListPagination page={qrPage} pageSize={listPageSize} total={filteredQrCodes.length} onPageChange={setQrPage} label="QR codes" />
                   </div>
                 </div>
                 <div className="flex min-h-80 flex-col items-center justify-center rounded-card border border-slate-200 bg-white p-6 text-center shadow-card">
@@ -1655,8 +1825,20 @@ export default function OwnerDashboard() {
                   <div><h2 className="font-heading text-lg font-bold text-obsidian">{monthLabel} payroll & ledger</h2><p className="mt-1 text-sm text-slate-600">Salary: {shop.salary_basis === 'actual' ? 'Actual month days' : 'Fixed 30 days'} · {Number(shop.shift_hours || 8)} shift hours</p><p className="mt-1 text-xs text-slate-500">OT / minute = monthly salary ÷ salary divisor ÷ shift hours ÷ 60. Payouts reduce the running balance on their payout date; prior unpaid balance carries forward.</p><p className="mt-1 text-xs text-slate-500">WhatsApp opens a direct chat with the balance summary. Share PDF uses the device share sheet where available; otherwise download the PDF to attach manually.</p></div>
                   <button type="button" className="btn-primary" onClick={downloadPayrollCsv}><Icon name="download" /> Download CSV</button>
                 </div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <label className="field-label">Search workers
+                    <input className="field-input" type="search" value={payrollSearch} onChange={(event) => { setPayrollSearch(event.target.value); setPayrollPage(1) }} placeholder="Worker name or mobile" />
+                  </label>
+                  <AmountRangeFilter
+                    minimum={payrollAmountMin}
+                    maximum={payrollAmountMax}
+                    onMinimumChange={(value) => { setPayrollAmountMin(value); setPayrollPage(1) }}
+                    onMaximumChange={(value) => { setPayrollAmountMax(value); setPayrollPage(1) }}
+                  />
+                </div>
+                <p className="mt-2 text-xs text-slate-500">{filteredPayrollRows.length} matching worker payroll records</p>
                 <div className="mt-5 space-y-3 md:hidden">
-                  {payrollRows.map((row) => (
+                  {pagedPayrollRows.map((row) => (
                     <article className="rounded-control border border-slate-200 p-4" key={row.worker.id}>
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0"><p className="truncate font-bold text-obsidian">{row.worker.name}</p><p className="mt-1 text-xs text-slate-500">{row.presentDays} present · {row.paidHolidays} paid holidays · {row.halfDays} half days</p></div>
@@ -1677,19 +1859,21 @@ export default function OwnerDashboard() {
                       </div>
                     </article>
                   ))}
-                  {!payrollRows.length && <p className="rounded-control bg-slate-50 p-5 text-sm text-slate-500">No worker payroll to show.</p>}
+                  {!filteredPayrollRows.length && <p className="rounded-control bg-slate-50 p-5 text-sm text-slate-500">No worker payroll matches these filters.</p>}
                 </div>
                 <div className="mt-5 hidden overflow-x-auto md:block">
                   <table className="w-full text-left text-sm">
                     <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-4">Worker</th><th className="p-4">Present / half</th><th className="p-4">Paid holidays</th><th className="p-4">Worked</th><th className="p-4">Early going</th><th className="p-4">Gross earned</th><th className="p-4">OT / pay</th><th className="p-4">Carry forward</th><th className="p-4">Advances</th><th className="p-4">Salary paid</th><th className="p-4">Net pending</th><th className="p-4">Slip / share</th></tr></thead>
-                    <tbody>{payrollRows.map((row) => (
+                    <tbody>{pagedPayrollRows.map((row) => (
                       <tr className="border-t border-slate-100" key={row.worker.id}>
                         <td className="p-4 font-semibold">{row.worker.name}{row.autoClockOutCount > 0 && <p className="text-xs text-amber-800">{row.autoClockOutCount} missed clock-out</p>}</td><td className="p-4">{row.presentDays} / {row.halfDays}</td><td className="p-4">{row.paidHolidays}</td><td className="p-4">{formatDuration(row.workedMinutes)}</td><td className="p-4">{row.earlyGoingCount} · {formatDuration(row.earlyLeaveMinutes)}</td><td className="p-4">{formatMoney(row.grossEarnings)}</td><td className="p-4">{formatDuration(row.overtimeMinutes)} · {formatMoney(row.overtime)}</td><td className="p-4">{formatMoney(row.carryForward)}</td><td className="p-4">{formatMoney(row.totalAdvances)}</td><td className="p-4">{formatMoney(row.salaryPaid)}</td><td className="p-4 font-bold">{formatMoney(row.net)}</td>
                         <td className="p-4"><div className="flex min-w-48 flex-wrap gap-2"><button type="button" className="font-semibold text-cobalt" disabled={slipBusyWorker === row.worker.id} onClick={() => downloadSalarySlip(row)}>PDF</button><button type="button" className="font-semibold text-cobalt" disabled={slipBusyWorker === row.worker.id} onClick={() => shareSalarySlip(row)}>Share</button><button type="button" className="font-semibold text-emerald-700" onClick={() => openWorkerWhatsApp(row)}>WhatsApp</button></div></td>
                       </tr>
                     ))}</tbody>
                   </table>
+                  {!filteredPayrollRows.length && <p className="p-5 text-sm text-slate-500">No worker payroll matches these filters.</p>}
                 </div>
+                <ListPagination page={payrollPage} pageSize={listPageSize} total={filteredPayrollRows.length} onPageChange={setPayrollPage} label="worker payroll records" />
               </div>
             )}
           </>
