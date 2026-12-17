@@ -77,6 +77,41 @@ function getShiftEndTimestamp(attendanceDate: string, shiftStart: string, shiftE
   return shiftEndDate
 }
 
+function getAttendancePay({
+  monthlySalary,
+  salaryBasis,
+  attendanceDate,
+  shiftHours,
+  checkInTime,
+  checkOutTime,
+  shiftEnd,
+}: {
+  monthlySalary: number
+  salaryBasis: string
+  attendanceDate: string
+  shiftHours: number
+  checkInTime: string
+  checkOutTime: Date
+  shiftEnd: Date
+}) {
+  const [year, month] = attendanceDate.split('-').map(Number)
+  const divisor = salaryBasis === 'actual' ? new Date(year, month, 0).getDate() : 30
+  const perDayRate = Number(monthlySalary || 0) / divisor
+  const perMinuteRate = perDayRate / Number(shiftHours) / 60
+  const checkInAt = new Date(checkInTime)
+  const workedMinutes = Number.isFinite(checkInAt.getTime())
+    ? Math.max(0, Math.floor((checkOutTime.getTime() - checkInAt.getTime()) / 60000))
+    : 0
+  const isEarlyLeave = checkOutTime < shiftEnd
+  const earlyLeaveMinutes = isEarlyLeave
+    ? Math.max(0, Math.floor((shiftEnd.getTime() - checkOutTime.getTime()) / 60000))
+    : 0
+  const earnedAmount = isEarlyLeave
+    ? Math.round(workedMinutes * perMinuteRate * 100) / 100
+    : Math.round(perDayRate * 100) / 100
+  return { workedMinutes, earlyLeaveMinutes, earnedAmount, perMinuteRate }
+}
+
 function getBearerToken(request: Request) {
   const authorization = request.headers.get('authorization') || ''
   const match = authorization.match(/^Bearer\s+([A-Za-z0-9_-]+)$/i)
@@ -162,7 +197,7 @@ async function getWorkerSession(token: string) {
   const [attendanceResult, holidayResult] = await Promise.all([
     serviceClient
       .from('attendance')
-      .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status')
+      .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status, worked_minutes, early_leave_minutes, earned_amount, auto_clock_out, overtime_minutes, overtime_amt')
       .eq('worker_id', worker.id)
       .eq('att_date', today)
       .maybeSingle(),
@@ -181,7 +216,7 @@ async function getWorkerSession(token: string) {
   if (!attendance && shop.shift_start && shop.shift_end && shop.shift_end <= shop.shift_start) {
     const { data: overnightAttendance, error: overnightError } = await serviceClient
       .from('attendance')
-      .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status')
+      .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status, worked_minutes, early_leave_minutes, earned_amount, auto_clock_out, overtime_minutes, overtime_amt')
       .eq('worker_id', worker.id)
       .eq('att_date', getIndiaDate(-1))
       .is('check_out_time', null)
@@ -196,13 +231,18 @@ async function getWorkerSession(token: string) {
   const daysInMonth = new Date(year, month, 0).getDate()
   const perDayRate = Number(worker.monthly_salary || 0) /
     (shop.salary_basis === 'actual' ? daysInMonth : 30)
+  const shiftHours = Number(shop.shift_hours || 8)
+  const perMinuteRate = shiftHours > 0 ? perDayRate / shiftHours / 60 : 0
+  const autoClockOutAt = attendance && !attendance.check_out_time && shop.shift_start && shop.shift_end
+    ? new Date(getShiftEndTimestamp(attendance.att_date, shop.shift_start, shop.shift_end).getTime() + 180 * 60000).toISOString()
+    : null
 
   const monthStart = `${today.slice(0, 7)}-01`
   const [attendanceRecordsResult, advanceRecordsResult, holidayRecordsResult] =
     await Promise.all([
       serviceClient
         .from('attendance')
-          .select('att_date, status, check_in_time, check_out_time, pieces_done, overtime_minutes, overtime_amt')
+          .select('att_date, status, check_in_time, check_out_time, pieces_done, worked_minutes, early_leave_minutes, earned_amount, auto_clock_out, overtime_minutes, overtime_amt')
         .eq('worker_id', worker.id)
         .gte('att_date', monthStart)
         .order('att_date', { ascending: false }),
@@ -229,6 +269,7 @@ async function getWorkerSession(token: string) {
     attendance_done: attendanceDone,
     camera_required: cameraRequired,
     today_attendance: attendance || null,
+    auto_clock_out_at: autoClockOutAt,
     attendance_records: attendanceRecordsResult.data || [],
     advance_records: advanceRecordsResult.data || [],
     holiday_records: holidayRecordsResult.data || [],
@@ -239,12 +280,13 @@ async function getWorkerSession(token: string) {
       shop_name: shop.shop_name,
       monthly_salary: worker.monthly_salary,
       per_day_rate: perDayRate,
+      per_minute_rate: perMinuteRate,
       piece_rate: worker.piece_rate,
     },
     shop: {
       shift_start: shop.shift_start,
       shift_end: shop.shift_end,
-      shift_hours: shop.shift_hours,
+      shift_hours: shiftHours,
       late_allowance_minutes: shop.late_allowance_minutes,
       overtime_grace_minutes: shop.overtime_grace_minutes,
     },
@@ -395,8 +437,17 @@ Deno.serve(async (request: Request) => {
     if (body.action === 'session') {
       const token = getBearerToken(request)
       if (!token) return respond(401, { error: 'Worker session is required.' })
-      const session = await getWorkerSession(token)
+      let session = await getWorkerSession(token)
       if (!session) return respond(401, { error: 'Worker session expired. Please login again.' })
+      if (session.auto_clock_out_at && Date.now() >= new Date(session.auto_clock_out_at).getTime()) {
+        const { error: autoClockOutError } = await serviceClient.rpc('auto_clock_out_missed_workers')
+        if (autoClockOutError) {
+          console.error('Automatic clock-out processing failed:', autoClockOutError.code || 'unknown')
+          return respond(503, { error: 'Unable to refresh attendance status. Please retry.' })
+        }
+        session = await getWorkerSession(token)
+        if (!session) return respond(401, { error: 'Worker session expired. Please login again.' })
+      }
       return respond(200, session)
     }
 
@@ -546,6 +597,55 @@ Deno.serve(async (request: Request) => {
       const session = await getWorkerSession(token)
       if (!session) return respond(401, { error: 'Worker session expired. Please login again.' })
 
+      const attendance = session.today_attendance
+      if (!attendance) return respond(409, { error: 'Clock in before trying to clock out.' })
+      if (attendance.check_out_time) return respond(409, { error: 'You have already clocked out.' })
+
+      const { data: shop, error: shopError } = await serviceClient
+        .from('shops')
+        .select('salary_basis, shift_start, shift_end, shift_hours, overtime_grace_minutes, plan_status')
+        .eq('id', session.worker.shop_id)
+        .maybeSingle()
+      if (shopError || !shop) return respond(503, { error: 'Shop settings are unavailable.' })
+      if (shop.plan_status === 'suspended') {
+        return respond(403, { error: 'This shop subscription is suspended.' })
+      }
+      if (!shop.shift_start || !shop.shift_end || !Number.isFinite(Number(shop.shift_hours)) || Number(shop.shift_hours) <= 0) {
+        return respond(409, { error: 'The owner must set shift start, shift end, and shift hours before clock-out.' })
+      }
+
+      const now = new Date()
+      const shiftEnd = getShiftEndTimestamp(attendance.att_date, shop.shift_start, shop.shift_end)
+      const autoClockOutAt = shiftEnd.getTime() + 180 * 60000
+      if (now.getTime() >= autoClockOutAt) {
+        const { error: autoClockOutError } = await serviceClient.rpc('auto_clock_out_missed_workers')
+        if (autoClockOutError) {
+          console.error('Automatic clock-out processing failed:', autoClockOutError.code || 'unknown')
+          return respond(503, { error: 'Unable to complete automatic clock-out. Please retry.' })
+        }
+        const { data: updatedAttendance, error: refreshError } = await serviceClient
+          .from('attendance')
+          .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status, worked_minutes, early_leave_minutes, earned_amount, auto_clock_out, overtime_minutes, overtime_amt')
+          .eq('id', attendance.id)
+          .maybeSingle()
+        if (refreshError) return respond(503, { error: 'Unable to refresh attendance after automatic clock-out.' })
+        if (updatedAttendance?.auto_clock_out) {
+          return respond(200, {
+            ok: true,
+            clocked_out: true,
+            auto_clock_out: true,
+            check_out_time: updatedAttendance.check_out_time,
+            worked_minutes: updatedAttendance.worked_minutes,
+            early_leave_minutes: updatedAttendance.early_leave_minutes,
+            earned_amount: updatedAttendance.earned_amount,
+            overtime_minutes: 0,
+            overtime_amt: 0,
+            today_attendance: updatedAttendance,
+          })
+        }
+        return respond(409, { error: 'This shift is already closed. Please refresh your worker portal.' })
+      }
+
       const latitude = body.latitude
       const longitude = body.longitude
       const selfie = typeof body.selfie === 'string' ? body.selfie : ''
@@ -559,56 +659,6 @@ Deno.serve(async (request: Request) => {
       }
       if (!selfie) return respond(400, { error: 'A clock-out selfie is required.' })
 
-      const today = getIndiaDate()
-      const { data: attendance, error: attendanceLookupError } = await serviceClient
-        .from('attendance')
-        .select('id, att_date, check_out_time')
-        .eq('worker_id', session.worker.worker_id)
-        .eq('att_date', today)
-        .maybeSingle()
-      if (attendanceLookupError) return respond(503, { error: 'Unable to verify today’s attendance.' })
-      let openAttendance = attendance
-      if (!openAttendance) {
-        const { data: overnightAttendance, error: overnightError } = await serviceClient
-          .from('attendance')
-          .select('id, att_date, check_out_time')
-          .eq('worker_id', session.worker.worker_id)
-          .eq('att_date', getIndiaDate(-1))
-          .is('check_out_time', null)
-          .maybeSingle()
-        if (overnightError) return respond(503, { error: 'Unable to verify overnight attendance.' })
-        openAttendance = overnightAttendance
-      }
-      if (!openAttendance) return respond(409, { error: 'Clock in before trying to clock out.' })
-      if (openAttendance.check_out_time) return respond(409, { error: 'You have already clocked out today.' })
-
-      const { data: shop, error: shopError } = await serviceClient
-        .from('shops')
-        .select('location_mode, shop_lat, shop_lng, salary_basis, shift_start, shift_end, shift_hours, overtime_grace_minutes, plan_status')
-        .eq('id', session.worker.shop_id)
-        .maybeSingle()
-      if (shopError || !shop) return respond(503, { error: 'Shop settings are unavailable.' })
-      if (shop.plan_status === 'suspended') {
-        return respond(403, { error: 'This shop subscription is suspended.' })
-      }
-      if (!shop.shift_start || !shop.shift_end || !Number.isFinite(Number(shop.shift_hours)) || Number(shop.shift_hours) <= 0) {
-        return respond(409, { error: 'The owner must set shift start, shift end, and shift hours before clock-out.' })
-      }
-
-      let distanceMeters: number | null = null
-      if (shop.location_mode === 'fixed') {
-        if (!Number.isFinite(shop.shop_lat) || !Number.isFinite(shop.shop_lng)) {
-          return respond(409, { error: 'Shop location has not been set.' })
-        }
-        distanceMeters = haversineDistanceMeters(latitude, longitude, shop.shop_lat, shop.shop_lng)
-        if (distanceMeters > 50) {
-          return respond(403, {
-            error: `You are ${Math.round(distanceMeters)} meters away. Move within 50 meters of the shop.`,
-            distance_meters: Math.round(distanceMeters),
-          })
-        }
-      }
-
       let selfieBytes: Uint8Array
       try {
         selfieBytes = decodeBase64(selfie)
@@ -616,12 +666,7 @@ Deno.serve(async (request: Request) => {
         return respond(400, { error: error instanceof Error ? error.message : 'Invalid selfie.' })
       }
 
-      const now = new Date()
-      const shiftEnd = getShiftEndTimestamp(openAttendance.att_date, shop.shift_start, shop.shift_end)
-      if (now.getTime() - shiftEnd.getTime() > 24 * 60 * 60 * 1000) {
-        return respond(409, { error: 'This shift is too old to clock out. Please ask the owner to correct attendance.' })
-      }
-      const selfiePath = `${session.worker.shop_id}/${session.worker.worker_id}_${openAttendance.att_date}_out_${Date.now()}.jpg`
+      const selfiePath = `${session.worker.shop_id}/${session.worker.worker_id}_${attendance.att_date}_out_${Date.now()}.jpg`
       const { error: uploadError } = await serviceClient.storage
         .from('selfies')
         .upload(selfiePath, selfieBytes, { contentType: 'image/jpeg', upsert: false })
@@ -630,43 +675,111 @@ Deno.serve(async (request: Request) => {
         return respond(503, { error: 'Unable to upload the clock-out selfie. Please retry.' })
       }
 
-      const minutesAfterShift = Math.max(0, Math.floor((now.getTime() - shiftEnd.getTime()) / 60000))
+      const clockOutTime = new Date()
+      if (clockOutTime.getTime() >= autoClockOutAt) {
+        await serviceClient.storage.from('selfies').remove([selfiePath])
+        const { error: autoClockOutError } = await serviceClient.rpc('auto_clock_out_missed_workers')
+        if (autoClockOutError) {
+          console.error('Automatic clock-out processing failed:', autoClockOutError.code || 'unknown')
+          return respond(503, { error: 'Unable to complete automatic clock-out. Please retry.' })
+        }
+        const { data: missedAttendance, error: missedReadError } = await serviceClient
+          .from('attendance')
+          .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status, worked_minutes, early_leave_minutes, earned_amount, auto_clock_out, overtime_minutes, overtime_amt')
+          .eq('id', attendance.id)
+          .maybeSingle()
+        if (missedReadError) return respond(503, { error: 'Unable to refresh attendance after automatic clock-out.' })
+        if (missedAttendance?.auto_clock_out) {
+          return respond(200, {
+            ok: true,
+            clocked_out: true,
+            auto_clock_out: true,
+            check_out_time: missedAttendance.check_out_time,
+            worked_minutes: missedAttendance.worked_minutes,
+            early_leave_minutes: missedAttendance.early_leave_minutes,
+            earned_amount: missedAttendance.earned_amount,
+            overtime_minutes: 0,
+            overtime_amt: 0,
+            today_attendance: missedAttendance,
+          })
+        }
+        return respond(409, { error: 'This shift is already closed. Please refresh your worker portal.' })
+      }
+
+      const minutesAfterShift = Math.max(0, Math.floor((clockOutTime.getTime() - shiftEnd.getTime()) / 60000))
       const overtimeGraceMinutes = Math.max(0, Number(shop.overtime_grace_minutes || 0))
       const overtimeMinutes = minutesAfterShift > overtimeGraceMinutes ? minutesAfterShift : 0
-      const [year, month] = openAttendance.att_date.split('-').map(Number)
-      const divisor = shop.salary_basis === 'actual' ? new Date(year, month, 0).getDate() : 30
-      const perMinuteRate = Number(session.worker.monthly_salary || 0) /
-        divisor / Number(shop.shift_hours) / 60
+      const { workedMinutes, earlyLeaveMinutes, earnedAmount, perMinuteRate } = getAttendancePay({
+        monthlySalary: Number(session.worker.monthly_salary || 0),
+        salaryBasis: shop.salary_basis,
+        attendanceDate: attendance.att_date,
+        shiftHours: Number(shop.shift_hours),
+        checkInTime: attendance.check_in_time,
+        checkOutTime: clockOutTime,
+        shiftEnd,
+      })
       const overtimeAmount = Math.round(overtimeMinutes * perMinuteRate * 100) / 100
 
-      const { data: updatedAttendance, error: updateError } = await serviceClient
-        .from('attendance')
-        .update({
-          check_out_time: now.toISOString(),
-          selfie_out_path: selfiePath,
-          overtime_minutes: overtimeMinutes,
-          overtime_amt: overtimeAmount,
-        })
-        .eq('id', openAttendance.id)
-        .is('check_out_time', null)
-        .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status')
-        .maybeSingle()
-      if (updateError || !updatedAttendance) {
+      const { data: updatedRows, error: updateError } = await serviceClient.rpc('record_worker_clock_out', {
+        p_attendance_id: attendance.id,
+        p_cutoff_at: new Date(autoClockOutAt).toISOString(),
+        p_check_out_time: clockOutTime.toISOString(),
+        p_check_out_lat: latitude,
+        p_check_out_lng: longitude,
+        p_selfie_out_path: selfiePath,
+        p_worked_minutes: workedMinutes,
+        p_early_leave_minutes: earlyLeaveMinutes,
+        p_earned_amount: earnedAmount,
+        p_overtime_minutes: overtimeMinutes,
+        p_overtime_amount: overtimeAmount,
+      })
+      const updatedAttendance = Array.isArray(updatedRows) ? updatedRows[0] : null
+      if (updateError) {
         await serviceClient.storage.from('selfies').remove([selfiePath])
-        if (updateError) console.error('Clock-out update failed:', updateError.code || 'unknown')
-        return respond(updateError ? 503 : 409, {
-          error: updateError ? 'Unable to save clock-out. Please retry.' : 'You have already clocked out.',
-        })
+        console.error('Clock-out update failed:', updateError.code || 'unknown')
+        return respond(503, { error: 'Unable to save clock-out. Please retry.' })
+      }
+      if (!updatedAttendance) {
+        await serviceClient.storage.from('selfies').remove([selfiePath])
+        const { error: autoClockOutError } = await serviceClient.rpc('auto_clock_out_missed_workers')
+        if (autoClockOutError) {
+          console.error('Automatic clock-out processing failed:', autoClockOutError.code || 'unknown')
+          return respond(503, { error: 'Unable to verify automatic clock-out. Please retry.' })
+        }
+        const { data: concurrentAttendance, error: concurrentReadError } = await serviceClient
+          .from('attendance')
+          .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status, worked_minutes, early_leave_minutes, earned_amount, auto_clock_out, overtime_minutes, overtime_amt')
+          .eq('id', attendance.id)
+          .maybeSingle()
+        if (concurrentReadError) return respond(503, { error: 'Unable to verify the completed clock-out.' })
+        if (concurrentAttendance?.auto_clock_out) {
+          return respond(200, {
+            ok: true,
+            clocked_out: true,
+            auto_clock_out: true,
+            check_out_time: concurrentAttendance.check_out_time,
+            worked_minutes: concurrentAttendance.worked_minutes,
+            early_leave_minutes: concurrentAttendance.early_leave_minutes,
+            earned_amount: concurrentAttendance.earned_amount,
+            overtime_minutes: 0,
+            overtime_amt: 0,
+            today_attendance: concurrentAttendance,
+          })
+        }
+        return respond(409, { error: 'You have already clocked out.' })
       }
 
       return respond(200, {
         ok: true,
         clocked_out: true,
-        check_out_time: now.toISOString(),
+        auto_clock_out: false,
+        check_out_time: clockOutTime.toISOString(),
+        worked_minutes: workedMinutes,
+        early_leave_minutes: earlyLeaveMinutes,
+        earned_amount: earnedAmount,
         overtime_minutes: overtimeMinutes,
         overtime_amt: overtimeAmount,
         overtime_grace_minutes: overtimeGraceMinutes,
-        distance_meters: distanceMeters,
         today_attendance: updatedAttendance,
       })
     }
