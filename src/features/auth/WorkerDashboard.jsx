@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Icon from '../../components/ui/Icon'
+import AmountRangeFilter from '../../components/ui/AmountRangeFilter'
+import ListPagination from '../../components/ui/ListPagination'
 import { supabase } from '../../lib/supabase'
 import { getIndiaDate } from '../../utils/date'
 import {
@@ -10,6 +12,7 @@ import {
 } from '../../utils/payroll'
 import { readOfflineQueue } from '../../utils/offlineQueue'
 import { syncOfflineAttendance } from '../../utils/syncOfflineQueue'
+import { matchesAmountRange, paginateItems } from '../../utils/listFilters'
 
 const navigation = [
   { id: 'today', label: 'Today', icon: 'clock' },
@@ -33,10 +36,19 @@ export default function WorkerDashboard({
   const currentMonth = currentDate.slice(0, 7)
   const [activeSection, setActiveSection] = useState('today')
   const [selectedMonth, setSelectedMonth] = useState(currentMonth)
-  const [selectedCalendarDate, setSelectedCalendarDate] = useState(`${currentMonth}-01`)
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState(currentDate)
+  const [attendanceDateFilter, setAttendanceDateFilter] = useState(currentDate)
+  const [transactionDateFilter, setTransactionDateFilter] = useState(currentDate)
   const [attendanceStatus, setAttendanceStatus] = useState('all')
   const [attendanceSearch, setAttendanceSearch] = useState('')
   const [transactionSearch, setTransactionSearch] = useState('')
+  const [attendanceAmountMin, setAttendanceAmountMin] = useState('')
+  const [attendanceAmountMax, setAttendanceAmountMax] = useState('')
+  const [transactionAmountMin, setTransactionAmountMin] = useState('')
+  const [transactionAmountMax, setTransactionAmountMax] = useState('')
+  const [attendancePage, setAttendancePage] = useState(1)
+  const [advancePage, setAdvancePage] = useState(1)
+  const [payoutPage, setPayoutPage] = useState(1)
   const [submitting, setSubmitting] = useState(false)
   const [slipBusy, setSlipBusy] = useState(false)
   const [syncNotice, setSyncNotice] = useState('')
@@ -95,23 +107,38 @@ export default function WorkerDashboard({
   const filteredAttendance = useMemo(() => {
     const query = attendanceSearch.trim().toLowerCase()
     return monthAttendance.filter((record) => {
+      if (attendanceDateFilter && record.att_date !== attendanceDateFilter) return false
       if (attendanceStatus === 'missed' && !record.auto_clock_out) return false
       if (attendanceStatus !== 'all' && attendanceStatus !== 'missed' && record.status !== attendanceStatus) return false
+      const dailyEarnings = Number(record.earned_amount || 0) +
+        Number(record.pieces_done || 0) * Number(worker.piece_rate || 0) +
+        (record.auto_clock_out ? 0 : Number(record.overtime_amt || 0))
+      if (!matchesAmountRange(dailyEarnings, attendanceAmountMin, attendanceAmountMax)) return false
       if (!query) return true
-      return `${record.att_date} ${record.status} ${record.check_in_time || ''} ${record.check_out_time || ''}`
+      return `${record.att_date} ${record.status} ${record.auto_clock_out ? 'auto clock-out missed' : ''} ${record.check_in_time || ''} ${record.check_out_time || ''} ${dailyEarnings}`
         .toLowerCase().includes(query)
     })
-  }, [monthAttendance, attendanceSearch, attendanceStatus])
+  }, [monthAttendance, attendanceDateFilter, attendanceSearch, attendanceStatus, attendanceAmountMin, attendanceAmountMax, worker.piece_rate])
   const filteredAdvances = useMemo(() => filterTransactions(
     monthAdvances,
     transactionSearch,
+    transactionDateFilter,
+    transactionAmountMin,
+    transactionAmountMax,
     (item) => `${item.adv_date} ${item.note || ''} ${item.amount}`,
-  ), [monthAdvances, transactionSearch])
+  ), [monthAdvances, transactionSearch, transactionDateFilter, transactionAmountMin, transactionAmountMax])
   const filteredPayouts = useMemo(() => filterTransactions(
     monthPayouts,
     transactionSearch,
+    transactionDateFilter,
+    transactionAmountMin,
+    transactionAmountMax,
     (item) => `${item.payout_date} ${item.note || ''} ${item.payment_mode} ${item.amount} ${item.period_start} ${item.period_end}`,
-  ), [monthPayouts, transactionSearch])
+  ), [monthPayouts, transactionSearch, transactionDateFilter, transactionAmountMin, transactionAmountMax])
+  const pageSize = 8
+  const pagedAttendance = paginateItems(filteredAttendance, attendancePage, pageSize)
+  const pagedAdvances = paginateItems(filteredAdvances, advancePage, pageSize)
+  const pagedPayouts = paginateItems(filteredPayouts, payoutPage, pageSize)
 
   const calendar = useMemo(() => makeCalendar(year, month, monthAttendance, holiday_records, currentDate), [
     year,
@@ -181,6 +208,70 @@ export default function WorkerDashboard({
       window.removeEventListener('offline', handleOffline)
     }
   }, [worker.worker_id])
+
+  function changeMonth(value) {
+    if (!value || value > currentMonth) return
+    setSelectedMonth(value)
+    if (value === currentMonth) {
+      setSelectedCalendarDate(currentDate)
+      setAttendanceDateFilter(currentDate)
+      setTransactionDateFilter(currentDate)
+    } else {
+      setSelectedCalendarDate(`${value}-01`)
+      setAttendanceDateFilter('')
+      setTransactionDateFilter('')
+    }
+    setAttendancePage(1)
+    setAdvancePage(1)
+    setPayoutPage(1)
+  }
+
+  function setAttendanceDate(value) {
+    if (value > currentDate) return
+    setAttendanceDateFilter(value)
+    if (value) {
+      setSelectedMonth(value.slice(0, 7))
+      setSelectedCalendarDate(value)
+      setTransactionDateFilter(value)
+    }
+    setAttendancePage(1)
+    setAdvancePage(1)
+    setPayoutPage(1)
+  }
+
+  function setTransactionDate(value) {
+    if (value > currentDate) return
+    setTransactionDateFilter(value)
+    if (value) {
+      setSelectedMonth(value.slice(0, 7))
+      setSelectedCalendarDate(value)
+      setAttendanceDateFilter(value)
+    }
+    setAttendancePage(1)
+    setAdvancePage(1)
+    setPayoutPage(1)
+  }
+
+  function selectCalendarDate(value) {
+    if (value > currentDate) return
+    setSelectedCalendarDate(value)
+    setSelectedMonth(value.slice(0, 7))
+    setAttendanceDateFilter(value)
+    setTransactionDateFilter(value)
+    setAttendancePage(1)
+    setAdvancePage(1)
+    setPayoutPage(1)
+  }
+
+  function showToday() {
+    setSelectedMonth(currentMonth)
+    setSelectedCalendarDate(currentDate)
+    setAttendanceDateFilter(currentDate)
+    setTransactionDateFilter(currentDate)
+    setAttendancePage(1)
+    setAdvancePage(1)
+    setPayoutPage(1)
+  }
 
   async function logout() {
     setSubmitting(true)
@@ -309,15 +400,27 @@ export default function WorkerDashboard({
               monthLabel={monthLabel}
               selectedMonth={selectedMonth}
               maxMonth={currentMonth}
-              onMonthChange={setSelectedMonth}
+              maxDate={currentDate}
+              onMonthChange={changeMonth}
               calendar={calendar}
               selectedCalendarDay={selectedCalendarDay}
-              onSelectCalendarDate={setSelectedCalendarDate}
-              attendance={filteredAttendance}
+              onSelectCalendarDate={selectCalendarDate}
+              attendance={pagedAttendance}
+              attendanceTotal={filteredAttendance.length}
+              attendancePage={attendancePage}
+              onAttendancePage={setAttendancePage}
+              dateFilter={attendanceDateFilter}
+              onDateFilter={setAttendanceDate}
+              onToday={showToday}
+              onAllDates={() => { setAttendanceDateFilter(''); setAttendancePage(1) }}
               search={attendanceSearch}
-              onSearch={setAttendanceSearch}
+              onSearch={(value) => { setAttendanceSearch(value); setAttendancePage(1) }}
               status={attendanceStatus}
-              onStatus={setAttendanceStatus}
+              onStatus={(value) => { setAttendanceStatus(value); setAttendancePage(1) }}
+              amountMinimum={attendanceAmountMin}
+              amountMaximum={attendanceAmountMax}
+              onAmountMinimum={(value) => { setAttendanceAmountMin(value); setAttendancePage(1) }}
+              onAmountMaximum={(value) => { setAttendanceAmountMax(value); setAttendancePage(1) }}
             />
           )}
 
@@ -326,12 +429,43 @@ export default function WorkerDashboard({
               monthLabel={monthLabel}
               selectedMonth={selectedMonth}
               maxMonth={currentMonth}
-              onMonthChange={setSelectedMonth}
+              maxDate={currentDate}
+              onMonthChange={changeMonth}
               ledger={ledger}
-              advances={filteredAdvances}
-              payouts={filteredPayouts}
+              advances={pagedAdvances}
+              advanceTotal={filteredAdvances.length}
+              advancePage={advancePage}
+              onAdvancePage={setAdvancePage}
+              payouts={pagedPayouts}
+              payoutTotal={filteredPayouts.length}
+              payoutPage={payoutPage}
+              onPayoutPage={setPayoutPage}
               search={transactionSearch}
-              onSearch={setTransactionSearch}
+              onSearch={(value) => {
+                setTransactionSearch(value)
+                setAdvancePage(1)
+                setPayoutPage(1)
+              }}
+              dateFilter={transactionDateFilter}
+              onDateFilter={setTransactionDate}
+              onToday={showToday}
+              onAllDates={() => {
+                setTransactionDateFilter('')
+                setAdvancePage(1)
+                setPayoutPage(1)
+              }}
+              amountMinimum={transactionAmountMin}
+              amountMaximum={transactionAmountMax}
+              onAmountMinimum={(value) => {
+                setTransactionAmountMin(value)
+                setAdvancePage(1)
+                setPayoutPage(1)
+              }}
+              onAmountMaximum={(value) => {
+                setTransactionAmountMax(value)
+                setAdvancePage(1)
+                setPayoutPage(1)
+              }}
               slipBusy={slipBusy}
               onDownloadSlip={downloadSlip}
             />
@@ -438,21 +572,39 @@ function AttendanceSection({
   monthLabel,
   selectedMonth,
   maxMonth,
+  maxDate,
   onMonthChange,
   calendar,
   selectedCalendarDay,
   onSelectCalendarDate,
   attendance,
+  attendanceTotal,
+  attendancePage,
+  onAttendancePage,
+  dateFilter,
+  onDateFilter,
+  onToday,
+  onAllDates,
   search,
   onSearch,
   status,
   onStatus,
+  amountMinimum,
+  amountMaximum,
+  onAmountMinimum,
+  onAmountMaximum,
 }) {
   return (
     <div className="grid gap-4">
       <section className="rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-6">
         <SectionHeading title="Calendar & attendance" subtitle="Choose a month to review your complete recorded attendance history." />
-        <MonthPicker value={selectedMonth} max={maxMonth} onChange={onMonthChange} />
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <MonthPicker value={selectedMonth} max={maxMonth} onChange={onMonthChange} />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-secondary min-h-11 px-4" onClick={onToday}>Today</button>
+            <button type="button" className="btn-secondary min-h-11 px-4" onClick={onAllDates}>All dates</button>
+          </div>
+        </div>
         <div className="mt-5 grid grid-cols-7 gap-1.5 sm:gap-2" role="grid" aria-label={`${monthLabel} attendance calendar`}>
           {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
             <div className="py-1 text-center text-[10px] font-bold uppercase text-slate-500 sm:text-xs" role="columnheader" key={day}>{day}</div>
@@ -464,8 +616,9 @@ function AttendanceSection({
               role="gridcell"
               aria-label={`${formatDate(day.date)}: ${day.label}`}
               aria-pressed={selectedCalendarDay?.date === day.date}
+              disabled={day.date > maxDate}
               onClick={() => onSelectCalendarDate(day.date)}
-              className={`min-h-[58px] rounded-control border p-1 text-left transition sm:min-h-[72px] sm:p-2 ${
+              className={`min-h-[58px] rounded-control border p-1 text-left transition disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[72px] sm:p-2 ${
                 selectedCalendarDay?.date === day.date
                   ? 'border-cobalt bg-blue-50 ring-1 ring-cobalt'
                   : day.kind === 'present'
@@ -509,20 +662,34 @@ function AttendanceSection({
             <h3 className="font-heading text-lg font-bold text-obsidian">Attendance history</h3>
             <p className="mt-1 text-xs text-slate-500">Read-only records for {monthLabel}; contact your owner/manager if something needs correction.</p>
           </div>
-          <p className="text-sm font-semibold text-slate-600">{attendance.length} record{attendance.length === 1 ? '' : 's'}</p>
+          <p className="text-sm font-semibold text-slate-600">{attendanceTotal} record{attendanceTotal === 1 ? '' : 's'}</p>
         </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
-          <input className="field-input" type="search" value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Search date or status" aria-label="Search attendance history" />
-          <select className="field-input" value={status} onChange={(event) => onStatus(event.target.value)} aria-label="Filter attendance status">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <label className="field-label">Search
+            <input className="field-input" type="search" value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Status, date, time or amount" aria-label="Search attendance history" />
+          </label>
+          <label className="field-label">Date
+            <input className="field-input" type="date" value={dateFilter} max={maxDate} onChange={(event) => onDateFilter(event.target.value)} aria-label="Filter attendance by date" />
+          </label>
+          <label className="field-label">Status
+            <select className="field-input" value={status} onChange={(event) => onStatus(event.target.value)} aria-label="Filter attendance status">
             <option value="all">All records</option>
             <option value="present">Present</option>
             <option value="absent">Absent</option>
             <option value="holiday">Holiday</option>
             <option value="missed">Missed clock-out</option>
-          </select>
+            </select>
+          </label>
+          <AmountRangeFilter
+            minimum={amountMinimum}
+            maximum={amountMaximum}
+            onMinimumChange={onAmountMinimum}
+            onMaximumChange={onAmountMaximum}
+            className="sm:col-span-2 xl:col-span-1"
+          />
         </div>
         <div className="mt-4 grid gap-3">
-          {attendance.length === 0 ? (
+          {attendanceTotal === 0 ? (
             <EmptyState>No attendance records match this month and filter.</EmptyState>
           ) : attendance.map((record) => (
             <article key={record.id} className="rounded-control border border-slate-200 p-4">
@@ -551,12 +718,40 @@ function AttendanceSection({
             </article>
           ))}
         </div>
+        <ListPagination page={attendancePage} pageSize={8} total={attendanceTotal} onPageChange={onAttendancePage} label="attendance records" />
       </section>
     </div>
   )
 }
 
-function MoneySection({ monthLabel, selectedMonth, maxMonth, onMonthChange, ledger, advances, payouts, search, onSearch, slipBusy, onDownloadSlip }) {
+function MoneySection({
+  monthLabel,
+  selectedMonth,
+  maxMonth,
+  maxDate,
+  onMonthChange,
+  ledger,
+  advances,
+  advanceTotal,
+  advancePage,
+  onAdvancePage,
+  payouts,
+  payoutTotal,
+  payoutPage,
+  onPayoutPage,
+  search,
+  onSearch,
+  dateFilter,
+  onDateFilter,
+  onToday,
+  onAllDates,
+  amountMinimum,
+  amountMaximum,
+  onAmountMinimum,
+  onAmountMaximum,
+  slipBusy,
+  onDownloadSlip,
+}) {
   return (
     <div className="grid gap-4">
       <section className="rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-6">
@@ -566,7 +761,28 @@ function MoneySection({ monthLabel, selectedMonth, maxMonth, onMonthChange, ledg
             <span className="inline-flex items-center gap-2"><Icon name="download" size={18} /> {slipBusy ? 'Preparing PDF...' : 'Download PDF slip'}</span>
           </button>
         </div>
-        <MonthPicker value={selectedMonth} max={maxMonth} onChange={onMonthChange} />
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <MonthPicker value={selectedMonth} max={maxMonth} onChange={onMonthChange} />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-secondary min-h-11 px-4" onClick={onToday}>Today</button>
+            <button type="button" className="btn-secondary min-h-11 px-4" onClick={onAllDates}>All dates</button>
+          </div>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <label className="field-label sm:col-span-2 xl:col-span-1">Search
+            <input className="field-input" type="search" value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Date, note, amount or mode" />
+          </label>
+          <label className="field-label">Date
+            <input className="field-input" type="date" value={dateFilter} max={maxDate} onChange={(event) => onDateFilter(event.target.value)} aria-label="Filter transactions by date" />
+          </label>
+          <AmountRangeFilter
+            minimum={amountMinimum}
+            maximum={amountMaximum}
+            onMinimumChange={onAmountMinimum}
+            onMaximumChange={onAmountMaximum}
+            className="sm:col-span-2 xl:col-span-2"
+          />
+        </div>
         <p className="mt-2 text-xs leading-5 text-slate-500">
           The balance is calculated through {monthLabel}: prior carry-forward + earnings (including server-recorded overtime) − advances − salary payouts. Payout covered months are descriptive; each payout reduces the ledger on its payout date.
         </p>
@@ -595,7 +811,9 @@ function MoneySection({ monthLabel, selectedMonth, maxMonth, onMonthChange, ledg
           title="Advance history"
           monthLabel={monthLabel}
           search={search}
-          onSearch={onSearch}
+          total={advanceTotal}
+          page={advancePage}
+          onPageChange={onAdvancePage}
           empty="No advances recorded for this month."
           items={advances.map((item) => ({
             id: item.id,
@@ -608,7 +826,9 @@ function MoneySection({ monthLabel, selectedMonth, maxMonth, onMonthChange, ledg
           title="Salary payout history"
           monthLabel={monthLabel}
           search={search}
-          onSearch={onSearch}
+          total={payoutTotal}
+          page={payoutPage}
+          onPageChange={onPayoutPage}
           empty="No salary payouts recorded for this month."
           items={payouts.map((item) => ({
             id: item.id,
@@ -666,18 +886,17 @@ function MonthPicker({ value, max, onChange }) {
   )
 }
 
-function TransactionList({ title, monthLabel, search, onSearch, empty, items }) {
+function TransactionList({ title, monthLabel, total, page, onPageChange, empty, items }) {
   return (
     <section className="min-w-0 rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="font-heading text-lg font-bold text-obsidian">{title}</h3>
-          <p className="mt-1 text-xs text-slate-500">{monthLabel} · {items.length} record{items.length === 1 ? '' : 's'}</p>
+          <p className="mt-1 text-xs text-slate-500">{monthLabel} · {total} record{total === 1 ? '' : 's'}</p>
         </div>
       </div>
-      <input className="field-input mt-3" type="search" value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Search date, note, amount or mode" aria-label={`Search ${title}`} />
       <div className="mt-3 divide-y divide-slate-100 rounded-control border border-slate-200">
-        {items.length === 0 ? (
+        {total === 0 ? (
           <p className="p-3 text-sm text-slate-500">{empty}</p>
         ) : items.map((item) => (
           <div className="flex min-w-0 items-start justify-between gap-3 p-3" key={item.id}>
@@ -689,6 +908,7 @@ function TransactionList({ title, monthLabel, search, onSearch, empty, items }) 
           </div>
         ))}
       </div>
+      <ListPagination page={page} pageSize={8} total={total} onPageChange={onPageChange} label={title.toLowerCase()} />
     </section>
   )
 }
@@ -796,9 +1016,13 @@ function makeCalendar(year, month, attendanceRecords, holidayRecords, today) {
   return days
 }
 
-function filterTransactions(items, query, getSearchText) {
+function filterTransactions(items, query, dateFilter, amountMinimum, amountMaximum, getSearchText) {
   const normalized = query.trim().toLowerCase()
-  return normalized ? items.filter((item) => getSearchText(item).toLowerCase().includes(normalized)) : items
+  return items.filter((item) => (
+    (!dateFilter || getSearchText(item).startsWith(dateFilter)) &&
+    matchesAmountRange(item.amount, amountMinimum, amountMaximum) &&
+    (!normalized || getSearchText(item).toLowerCase().includes(normalized))
+  ))
 }
 
 function formatWorked(record) {
