@@ -7,10 +7,10 @@ import {
   calculateLateMinutes,
   calculateAttendanceEarnings,
   calculateWorkedMinutes,
-  calculateNetSalary,
   calculateOvertimeMinutes,
   calculatePerDayRate,
   calculatePerMinuteRate,
+  calculateWorkerSalaryLedger,
   formatDuration,
 } from '../../utils/payroll'
 import { getIndiaDate } from '../../utils/date'
@@ -24,10 +24,23 @@ const tabs = [
   ['qr', 'QR Codes', 'qr'],
   ['shop', 'Shop settings', 'store'],
   ['advances', 'Advances', 'wallet'],
+  ['payouts', 'Salary payouts', 'wallet'],
   ['holidays', 'Holidays', 'calendar'],
   ['payroll', 'Payroll', 'download'],
   ['profile', 'Owner profile', 'profile'],
 ]
+
+async function fetchAllRows(queryFactory) {
+  const pageSize = 1000
+  const rows = []
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error: queryError } = await queryFactory().range(offset, offset + pageSize - 1)
+    if (queryError) throw queryError
+    const page = data || []
+    rows.push(...page)
+    if (page.length < pageSize) return rows
+  }
+}
 
 function formatMoney(value) {
   return new Intl.NumberFormat('en-IN', {
@@ -103,6 +116,7 @@ export default function OwnerDashboard() {
   const [attendance, setAttendance] = useState([])
   const [todayAttendanceData, setTodayAttendanceData] = useState([])
   const [advances, setAdvances] = useState([])
+  const [salaryPayouts, setSalaryPayouts] = useState([])
   const [holidays, setHolidays] = useState([])
   const [qrCodes, setQrCodes] = useState([])
   const [selfieUrls, setSelfieUrls] = useState({})
@@ -136,6 +150,21 @@ export default function OwnerDashboard() {
     amount: '',
     note: '',
   })
+  const [payoutForm, setPayoutForm] = useState({
+    id: null,
+    workerId: '',
+    periodStart: getIndiaDate().slice(0, 7),
+    periodEnd: getIndiaDate().slice(0, 7),
+    payoutDate: getIndiaDate(),
+    amount: '',
+    paymentMode: 'cash',
+    note: '',
+  })
+  const [payoutSearch, setPayoutSearch] = useState('')
+  const [payoutWorkerFilter, setPayoutWorkerFilter] = useState('all')
+  const [payoutMonthFilter, setPayoutMonthFilter] = useState('')
+  const [payoutModeFilter, setPayoutModeFilter] = useState('all')
+  const [slipBusyWorker, setSlipBusyWorker] = useState('')
   const [holidayForm, setHolidayForm] = useState({
     date: getIndiaDate(),
     title: '',
@@ -172,26 +201,68 @@ export default function OwnerDashboard() {
         const monthStart = `${selectedMonth}-01`
         const monthEnd = `${selectedMonth}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`
         const todayDate = getIndiaDate()
-        const [shopResult, workersResult, attendanceResult, advancesResult, holidaysResult, qrResult, todayResult] =
+        if (!showLoading) {
+          const refreshSelectedMonth = selectedMonth === todayDate.slice(0, 7)
+          const [todayResult, attendanceRows, advanceRows, holidayRows, payoutRows] = await Promise.all([
+            supabase.from('attendance').select('*').eq('shop_id', ownerShop.id).eq('att_date', todayDate),
+            refreshSelectedMonth
+              ? fetchAllRows(() => supabase.from('attendance').select('*').eq('shop_id', ownerShop.id).gte('att_date', monthStart).lte('att_date', monthEnd).order('att_date', { ascending: false }))
+              : Promise.resolve(null),
+            refreshSelectedMonth
+              ? fetchAllRows(() => supabase.from('advances').select('*').eq('shop_id', ownerShop.id).gte('adv_date', monthStart).lte('adv_date', monthEnd).order('adv_date', { ascending: false }))
+              : Promise.resolve(null),
+            refreshSelectedMonth
+              ? fetchAllRows(() => supabase.from('shop_holidays').select('*').eq('shop_id', ownerShop.id).gte('holiday_date', monthStart).lte('holiday_date', monthEnd).order('holiday_date'))
+              : Promise.resolve(null),
+            refreshSelectedMonth
+              ? fetchAllRows(() => supabase.from('salary_payouts').select('*').eq('shop_id', ownerShop.id).gte('payout_date', monthStart).lte('payout_date', monthEnd).order('payout_date', { ascending: false }))
+              : Promise.resolve(null),
+          ])
+          if (todayResult.error) throw todayResult.error
+          if (!active) return
+          setTodayAttendanceData(todayResult.data || [])
+          if (refreshSelectedMonth) {
+            setAttendance((current) => [
+              ...current.filter((record) => record.att_date.slice(0, 7) !== selectedMonth),
+              ...(attendanceRows || []),
+            ].sort((a, b) => b.att_date.localeCompare(a.att_date)))
+            setAdvances((current) => [
+              ...current.filter((item) => item.adv_date.slice(0, 7) !== selectedMonth),
+              ...(advanceRows || []),
+            ].sort((a, b) => b.adv_date.localeCompare(a.adv_date)))
+            setHolidays((current) => [
+              ...current.filter((item) => item.holiday_date.slice(0, 7) !== selectedMonth),
+              ...(holidayRows || []),
+            ].sort((a, b) => a.holiday_date.localeCompare(b.holiday_date)))
+            setSalaryPayouts((current) => [
+              ...current.filter((item) => item.payout_date.slice(0, 7) !== selectedMonth),
+              ...(payoutRows || []),
+            ].sort((a, b) => b.payout_date.localeCompare(a.payout_date)))
+          }
+          return
+        }
+        const [shopResult, workersResult, attendanceRows, advanceRows, holidayRows, qrResult, payoutRows, todayResult] =
           await Promise.all([
             supabase.from('shops').select('*').eq('id', ownerShop.id).single(),
-            supabase.from('workers').select(workerColumns).eq('shop_id', ownerShop.id).order('name'),
-            supabase.from('attendance').select('*').eq('shop_id', ownerShop.id).gte('att_date', monthStart).lte('att_date', monthEnd).order('att_date', { ascending: false }),
-            supabase.from('advances').select('*').eq('shop_id', ownerShop.id).gte('adv_date', monthStart).lte('adv_date', monthEnd).order('adv_date', { ascending: false }),
-            supabase.from('shop_holidays').select('*').eq('shop_id', ownerShop.id).gte('holiday_date', monthStart).lte('holiday_date', monthEnd).order('holiday_date'),
+            fetchAllRows(() => supabase.from('workers').select(workerColumns).eq('shop_id', ownerShop.id).order('name')),
+            fetchAllRows(() => supabase.from('attendance').select('*').eq('shop_id', ownerShop.id).lte('att_date', monthEnd).order('att_date', { ascending: false })),
+            fetchAllRows(() => supabase.from('advances').select('*').eq('shop_id', ownerShop.id).lte('adv_date', monthEnd).order('adv_date', { ascending: false })),
+            fetchAllRows(() => supabase.from('shop_holidays').select('*').eq('shop_id', ownerShop.id).lte('holiday_date', monthEnd).order('holiday_date')),
             supabase.from('qr_codes').select('*').eq('shop_id', ownerShop.id).order('created_at', { ascending: false }),
+            fetchAllRows(() => supabase.from('salary_payouts').select('*').eq('shop_id', ownerShop.id).order('payout_date', { ascending: false })),
             supabase.from('attendance').select('*').eq('shop_id', ownerShop.id).eq('att_date', todayDate),
           ])
-        const failed = [shopResult.error, workersResult.error, attendanceResult.error, advancesResult.error, holidaysResult.error, qrResult.error, todayResult.error].find(Boolean)
+        const failed = [shopResult.error, qrResult.error, todayResult.error].find(Boolean)
         if (failed) throw failed
         if (!active) return
         setShop(shopResult.data)
         localStorage.setItem('tallygo_shop_name', shopResult.data.shop_name)
-        setWorkers(workersResult.data || [])
-        setAttendance(attendanceResult.data || [])
+        setWorkers(workersResult || [])
+        setAttendance(attendanceRows || [])
         setTodayAttendanceData(todayResult.data || [])
-        setAdvances(advancesResult.data || [])
-        setHolidays(holidaysResult.data || [])
+        setAdvances(advanceRows || [])
+        setHolidays(holidayRows || [])
+        setSalaryPayouts(payoutRows || [])
         setQrCodes(qrResult.data || [])
       } catch (caughtError) {
         if (active) setError(caughtError?.message || 'Unable to load the workspace.')
@@ -564,21 +635,313 @@ export default function OwnerDashboard() {
     setNotice('')
     try {
       if (!advanceForm.workerId || !advanceForm.amount) throw new Error('Select a worker and enter an advance amount.')
-      const { error: insertError } = await supabase.from('advances').insert({
+      const { data, error: insertError } = await supabase.from('advances').insert({
         shop_id: ownerShop.id,
         worker_id: advanceForm.workerId,
         adv_date: advanceForm.date,
         amount: Number(advanceForm.amount),
         note: advanceForm.note || null,
-      })
+      }).select('*').single()
       if (insertError) throw insertError
+      setAdvances((current) => [data, ...current].sort((a, b) => b.adv_date.localeCompare(a.adv_date)))
       setAdvanceForm({ workerId: '', date: getIndiaDate(), amount: '', note: '' })
       setNotice('Advance saved.')
-      const { data, error: loadError } = await supabase.from('advances').select('*').eq('shop_id', ownerShop.id).order('adv_date', { ascending: false })
-      if (loadError) throw loadError
-      setAdvances(data || [])
     } catch (caughtError) {
       setError(caughtError?.message || 'Unable to save the advance.')
+    }
+  }
+
+  function resetPayoutForm() {
+    setPayoutForm({
+      id: null,
+      workerId: '',
+      periodStart: selectedMonth,
+      periodEnd: selectedMonth,
+      payoutDate: getIndiaDate(),
+      amount: '',
+      paymentMode: 'cash',
+      note: '',
+    })
+  }
+
+  async function saveSalaryPayout(event) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    try {
+      if (!payoutForm.workerId || !payoutForm.amount) throw new Error('Select a worker and enter a payout amount.')
+      if (payoutForm.periodEnd < payoutForm.periodStart) throw new Error('The covered end month must be on or after the start month.')
+      const values = {
+        period_start: `${payoutForm.periodStart}-01`,
+        period_end: `${payoutForm.periodEnd}-01`,
+        payout_date: payoutForm.payoutDate,
+        amount: Number(payoutForm.amount),
+        payment_mode: payoutForm.paymentMode,
+        note: payoutForm.note.trim() || null,
+      }
+      const result = payoutForm.id
+        ? await supabase.from('salary_payouts').update(values).eq('id', payoutForm.id).select('*').single()
+        : await supabase.from('salary_payouts').insert({
+          ...values,
+          shop_id: ownerShop.id,
+          worker_id: payoutForm.workerId,
+        }).select('*').single()
+      if (result.error) throw result.error
+      setSalaryPayouts((current) => [
+        result.data,
+        ...current.filter((item) => item.id !== result.data.id),
+      ].sort((a, b) => b.payout_date.localeCompare(a.payout_date)))
+      resetPayoutForm()
+      setNotice(`Salary payout ${payoutForm.id ? 'updated' : 'recorded'}.`)
+    } catch (caughtError) {
+      setError(caughtError?.message || 'Unable to save the salary payout.')
+    }
+  }
+
+  function editSalaryPayout(payout) {
+    setPayoutForm({
+      id: payout.id,
+      workerId: payout.worker_id,
+      periodStart: payout.period_start.slice(0, 7),
+      periodEnd: payout.period_end.slice(0, 7),
+      payoutDate: payout.payout_date,
+      amount: String(payout.amount),
+      paymentMode: payout.payment_mode,
+      note: payout.note || '',
+    })
+  }
+
+  async function deleteSalaryPayout(payout) {
+    const worker = workers.find((item) => item.id === payout.worker_id)
+    if (!window.confirm(`Delete the ${formatMoney(payout.amount)} salary payout for ${worker?.name || 'this worker'}? The ledger balance will be recalculated.`)) return
+    setError('')
+    try {
+      const { error: deleteError } = await supabase.from('salary_payouts').delete().eq('id', payout.id)
+      if (deleteError) throw deleteError
+      setSalaryPayouts((current) => current.filter((item) => item.id !== payout.id))
+      if (payoutForm.id === payout.id) resetPayoutForm()
+      setNotice('Salary payout deleted and ledger recalculated.')
+    } catch (caughtError) {
+      setError(caughtError?.message || 'Unable to delete the salary payout.')
+    }
+  }
+
+  function whatsAppLink(row) {
+    const mobile = String(row.worker.mobile || '').replace(/\D/g, '')
+    const number = mobile.length === 10 ? `91${mobile}` : mobile
+    if (!/^\d{11,15}$/.test(number)) throw new Error('This worker does not have a valid mobile number for WhatsApp.')
+    const message = `TallyGo salary statement for ${monthLabel}: earned ${formatMoney(row.grossEarnings)}, salary paid ${formatMoney(row.totalSalaryPaid)}, advances ${formatMoney(row.cumulativeAdvances)}, pending balance ${formatMoney(row.net)}.`
+    return `https://wa.me/${number}?text=${encodeURIComponent(message)}`
+  }
+
+  function openWorkerWhatsApp(row) {
+    setError('')
+    try {
+      window.open(whatsAppLink(row), '_blank', 'noopener,noreferrer')
+    } catch (caughtError) {
+      setError(caughtError?.message || 'Unable to open the worker WhatsApp chat.')
+    }
+  }
+
+  async function createSalarySlip(row) {
+    const { jsPDF } = await import('jspdf')
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4' })
+    const pageWidth = pdf.internal.pageSize.getWidth()
+    const margin = 16
+    const contentWidth = pageWidth - margin * 2
+    const navy = [22, 38, 67]
+    let y = 18
+
+    pdf.setFillColor(...navy)
+    pdf.rect(0, 0, pageWidth, 38, 'F')
+    pdf.setTextColor(255, 255, 255)
+    pdf.setFont('helvetica', 'bold')
+    pdf.setFontSize(15)
+    pdf.text(String(shop.shop_name || 'TallyGo Workspace').slice(0, 50), margin, 15)
+    pdf.setFontSize(10)
+    pdf.setFont('helvetica', 'normal')
+    pdf.text('SALARY & LEDGER STATEMENT', margin, 24)
+    pdf.text(`${monthLabel}  ·  Statement date ${getIndiaDate()}`, margin, 31)
+    y = 48
+
+    const section = (title) => {
+      pdf.setTextColor(...navy)
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(11)
+      pdf.text(title, margin, y)
+      y += 6
+      pdf.setDrawColor(220, 226, 234)
+      pdf.line(margin, y, pageWidth - margin, y)
+      y += 6
+    }
+    const line = (label, value, x, atY, width = contentWidth) => {
+      pdf.setFont('helvetica', 'normal')
+      pdf.setFontSize(9)
+      pdf.setTextColor(100, 116, 139)
+      pdf.text(label, x, atY)
+      pdf.setFont('helvetica', 'bold')
+      pdf.setTextColor(30, 41, 59)
+      pdf.text(String(value), x + width, atY, { align: 'right' })
+    }
+    const ensureSpace = (height) => {
+      if (y + height > 280) {
+        pdf.addPage()
+        y = 20
+      }
+    }
+    const money = (value) => `INR ${Number(value || 0).toFixed(2)}`
+    const statementEnd = `${selectedMonth}-${String(daysInMonth).padStart(2, '0')}`
+    const statementCutoff = getIndiaDate() < statementEnd ? getIndiaDate() : statementEnd
+    const advancesToDate = advances
+      .filter((item) => item.worker_id === row.worker.id && item.adv_date <= statementCutoff)
+      .sort((a, b) => a.adv_date.localeCompare(b.adv_date))
+    const payoutsToDate = salaryPayouts
+      .filter((item) => item.worker_id === row.worker.id && item.payout_date <= statementCutoff)
+      .sort((a, b) => a.payout_date.localeCompare(b.payout_date))
+
+    pdf.setTextColor(30, 41, 59)
+    pdf.setFont('helvetica', 'bold')
+    pdf.setFontSize(13)
+    pdf.text(String(row.worker.name).slice(0, 60), margin, y)
+    pdf.setFont('helvetica', 'normal')
+    pdf.setFontSize(9)
+    pdf.setTextColor(100, 116, 139)
+    pdf.text(`Mobile: ${row.worker.mobile || 'Not provided'}`, margin, y + 6)
+    pdf.text(`Salary basis: ${shop.salary_basis === 'actual' ? 'Actual month days' : 'Fixed 30 days'}`, pageWidth - margin, y + 6, { align: 'right' })
+    y += 17
+
+    section('LEDGER SUMMARY')
+    const summary = [
+      ['Current-period earnings', money(row.grossEarnings)],
+      ['Carry-forward balance', money(row.carryForward)],
+      ['Advances this month', money(row.totalAdvances)],
+      ['Total advances to date', money(row.cumulativeAdvances)],
+      ['Salary paid this month', money(row.salaryPaid)],
+      ['Cumulative salary paid', money(row.totalSalaryPaid)],
+      ['Net pending / outstanding', money(row.net)],
+    ]
+    for (let index = 0; index < summary.length; index += 2) {
+      line(summary[index][0], summary[index][1], margin, y, contentWidth / 2 - 4)
+      if (summary[index + 1]) line(summary[index + 1][0], summary[index + 1][1], pageWidth / 2 + 2, y, contentWidth / 2 - 4)
+      y += 7
+    }
+    y += 3
+
+    section('ATTENDANCE & EARNINGS')
+    const attendanceSummary = [
+      ['Present days', row.presentDays],
+      ['Paid holidays', row.paidHolidays],
+      ['Half days', row.halfDays],
+      ['Worked duration', formatDuration(row.workedMinutes)],
+      ['Early going', `${row.earlyGoingCount} times · ${formatDuration(row.earlyLeaveMinutes)}`],
+      ['Early-going earnings impact', money(row.earlyGoingImpact)],
+      ['Overtime', `${formatDuration(row.overtimeMinutes)} (${row.overtimeMinutes} min) · ${money(row.overtime)}`],
+      ['Pieces earnings', money(row.pieceEarnings)],
+      ['Earned salary (attendance)', money(row.earnedSalary)],
+    ]
+    for (let index = 0; index < attendanceSummary.length; index += 2) {
+      ensureSpace(9)
+      line(attendanceSummary[index][0], attendanceSummary[index][1], margin, y, contentWidth / 2 - 4)
+      if (attendanceSummary[index + 1]) line(attendanceSummary[index + 1][0], attendanceSummary[index + 1][1], pageWidth / 2 + 2, y, contentWidth / 2 - 4)
+      y += 7
+    }
+
+    section('LAST SALARY PAYOUT')
+    if (row.lastPayout) {
+      const lastPayoutPeriod = `${row.lastPayout.period_start.slice(0, 7)}${row.lastPayout.period_end !== row.lastPayout.period_start ? ` – ${row.lastPayout.period_end.slice(0, 7)}` : ''}`
+      line('Date / period', `${row.lastPayout.payout_date} · ${lastPayoutPeriod}`, margin, y)
+      y += 7
+      line('Amount / mode', `${money(row.lastPayout.amount)} · ${row.lastPayout.payment_mode.toUpperCase()}`, margin, y)
+      y += 8
+    } else {
+      pdf.setFont('helvetica', 'normal')
+      pdf.setFontSize(9)
+      pdf.setTextColor(100, 116, 139)
+      pdf.text('No salary payout recorded through this statement period.', margin, y)
+      y += 8
+    }
+
+    const drawTransactions = (title, items, dateKey, amountLabel) => {
+      ensureSpace(18)
+      section(title)
+      if (!items.length) {
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(9)
+        pdf.setTextColor(100, 116, 139)
+        pdf.text(`No ${title.toLowerCase()} recorded through this statement period.`, margin, y)
+        y += 8
+        return
+      }
+      items.forEach((item) => {
+        const payoutPeriod = item.period_start
+          ? `${item.period_start.slice(0, 7)}${item.period_end !== item.period_start ? ` – ${item.period_end.slice(0, 7)}` : ''}`
+          : ''
+        const note = String(item.payment_mode
+          ? `${item.payment_mode.toUpperCase()} · ${payoutPeriod}${item.note ? ` · ${item.note}` : ''}`
+          : item.note || '—')
+        const wrappedNote = pdf.splitTextToSize(note, contentWidth - 64)
+        const rowHeight = Math.max(7, wrappedNote.length * 4)
+        ensureSpace(rowHeight + 2)
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(8)
+        pdf.setTextColor(71, 85, 105)
+        pdf.text(item[dateKey], margin, y)
+        pdf.text(wrappedNote, margin + 32, y)
+        pdf.setFont('helvetica', 'bold')
+        pdf.setTextColor(30, 41, 59)
+        pdf.text(`${amountLabel} ${Number(item.amount).toFixed(2)}`, pageWidth - margin, y, { align: 'right' })
+        y += rowHeight + 2
+      })
+      y += 3
+    }
+    drawTransactions('ITEMIZED ADVANCES', advancesToDate, 'adv_date', 'INR')
+    drawTransactions('SALARY PAYOUT HISTORY', payoutsToDate, 'payout_date', 'INR')
+
+    pdf.setFont('helvetica', 'normal')
+    pdf.setFontSize(8)
+    pdf.setTextColor(148, 163, 184)
+    pdf.text('Generated by TallyGo · Attendance and amounts are based on recorded shop data.', margin, 289)
+    return pdf
+  }
+
+  async function downloadSalarySlip(row) {
+    setError('')
+    setNotice('')
+    setSlipBusyWorker(row.worker.id)
+    try {
+      const pdf = await createSalarySlip(row)
+      pdf.save(`tallygo-salary-${row.worker.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${selectedMonth}.pdf`)
+      setNotice(`Salary PDF downloaded for ${row.worker.name}.`)
+    } catch (caughtError) {
+      setError(caughtError?.message || 'Unable to create the salary PDF.')
+    } finally {
+      setSlipBusyWorker('')
+    }
+  }
+
+  async function shareSalarySlip(row) {
+    setError('')
+    setNotice('')
+    setSlipBusyWorker(row.worker.id)
+    try {
+      const pdf = await createSalarySlip(row)
+      const blob = pdf.output('blob')
+      const file = new File([blob], `tallygo-salary-${selectedMonth}.pdf`, { type: 'application/pdf' })
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `${shop.shop_name || 'TallyGo'} salary statement`,
+          text: `${row.worker.name} · ${monthLabel} · Pending ${formatMoney(row.net)}`,
+        })
+        setNotice('Salary PDF shared.')
+      } else {
+        pdf.save(`tallygo-salary-${row.worker.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${selectedMonth}.pdf`)
+        setNotice('PDF downloaded. Open WhatsApp for this worker to send the statement.')
+      }
+    } catch (caughtError) {
+      if (caughtError?.name !== 'AbortError') setError(caughtError?.message || 'Unable to share the salary PDF.')
+    } finally {
+      setSlipBusyWorker('')
     }
   }
 
@@ -646,27 +1009,30 @@ export default function OwnerDashboard() {
   }
 
   const payrollRows = useMemo(() => {
+    const asOfDate = getIndiaDate()
     return workers.map((worker) => {
-      const workerAttendance = attendance.filter((item) => item.worker_id === worker.id)
-      const presentRecords = workerAttendance.filter((item) => item.status === 'present')
-      const presentDays = presentRecords.length
-      const paidHolidays = holidays.filter((holiday) => (
-        holiday.is_paid_holiday &&
-        holiday.holiday_date <= getIndiaDate() &&
-        !workerAttendance.some((item) => item.att_date === holiday.holiday_date && item.status === 'present')
-      )).length
-      const workerPieces = workerAttendance
-        .reduce((sum, item) => sum + Number(item.pieces_done || 0), 0)
-      const overtime = workerAttendance
-        .reduce((sum, item) => sum + (item.auto_clock_out ? 0 : Number(item.overtime_amt || 0)), 0)
-      const overtimeMinutes = workerAttendance
-        .reduce((sum, item) => sum + (item.auto_clock_out ? 0 : Number(item.overtime_minutes || 0)), 0)
-      const workedMinutes = presentRecords.reduce((sum, item) => (
-        sum + Number(item.worked_minutes ?? calculateWorkedMinutes(item.check_in_time, item.check_out_time))
-      ), 0)
-      const earlyLeaveMinutes = presentRecords.reduce((sum, item) => sum + Number(item.early_leave_minutes || 0), 0)
+      const monthAttendance = attendance.filter((item) => (
+        item.worker_id === worker.id &&
+        item.att_date.slice(0, 7) === selectedMonth &&
+        item.att_date <= asOfDate
+      ))
+      const presentRecords = monthAttendance.filter((item) => item.status === 'present')
+      const ledger = calculateWorkerSalaryLedger({
+        worker,
+        attendanceRecords: attendance,
+        advances,
+        payouts: salaryPayouts,
+        holidays,
+        salaryBasis: shop.salary_basis,
+        shiftStart: shop.shift_start,
+        shiftEnd: shop.shift_end,
+        shiftHours: Number(shop.shift_hours || 8),
+        year,
+        month,
+        asOfDate,
+      })
       const autoClockOutCount = presentRecords.filter((item) => item.auto_clock_out).length
-      const lateMinutes = workerAttendance.reduce((sum, item) => (
+      const lateMinutes = monthAttendance.reduce((sum, item) => (
         sum + calculateLateMinutes(
           item.check_in_time,
           item.att_date,
@@ -674,42 +1040,38 @@ export default function OwnerDashboard() {
           Number(shop.late_allowance_minutes ?? 30),
         )
       ), 0)
-      const totalAdvances = advances
-        .filter((item) => item.worker_id === worker.id)
-        .reduce((sum, item) => sum + Number(item.amount || 0), 0)
       const perDay = calculatePerDayRate(worker.monthly_salary, shop.salary_basis, year, month)
-      const presentEarnings = presentRecords.reduce((sum, item) => (
-        sum + Number(item.earned_amount ?? perDay)
-      ), 0)
-      const net = calculateNetSalary({
-        payableDays: paidHolidays,
-        perDayRate: perDay,
-        earnedAmount: presentEarnings,
-        pieces: workerPieces,
-        pieceRate: worker.piece_rate,
-        overtimeAmount: overtime,
-        totalAdvances,
-      })
       const perMinute = calculatePerMinuteRate(worker.monthly_salary, shop.salary_basis, year, month, Number(shop.shift_hours || 8))
       return {
         worker,
-        presentDays,
-        paidHolidays,
-        presentEarnings,
-        workedMinutes,
-        earlyLeaveMinutes,
+        presentDays: ledger.presentDays,
+        paidHolidays: ledger.paidHolidays,
+        presentEarnings: ledger.presentEarnings,
+        earnedSalary: ledger.earnedSalary,
+        workedMinutes: ledger.workedMinutes,
+        earlyLeaveMinutes: ledger.earlyLeaveMinutes,
+        earlyGoingCount: ledger.earlyGoingCount,
+        earlyGoingImpact: ledger.earlyGoingImpact,
+        halfDays: ledger.halfDays,
         autoClockOutCount,
-        workerPieces,
-        overtime,
-        overtimeMinutes,
+        workerPieces: ledger.workerPieces,
+        pieceEarnings: ledger.pieceEarnings,
+        overtime: ledger.overtimeAmount,
+        overtimeMinutes: ledger.overtimeMinutes,
         lateMinutes,
-        totalAdvances,
+        totalAdvances: ledger.advances,
+        cumulativeAdvances: ledger.cumulativeAdvances,
+        carryForward: ledger.carryForward,
+        salaryPaid: ledger.salaryPaid,
+        totalSalaryPaid: ledger.totalSalaryPaid,
+        grossEarnings: ledger.grossEarnings,
+        lastPayout: ledger.lastPayout,
+        net: ledger.currentBalance,
         perDay,
         perMinute,
-        net,
       }
     })
-  }, [workers, attendance, holidays, advances, shop.salary_basis, shop.shift_start, shop.shift_hours, shop.late_allowance_minutes, year, month])
+  }, [workers, attendance, holidays, advances, salaryPayouts, shop.salary_basis, shop.shift_start, shop.shift_end, shop.shift_hours, shop.late_allowance_minutes, selectedMonth, year, month])
 
   const today = getIndiaDate()
   const todayAttendance = todayAttendanceData
@@ -722,9 +1084,16 @@ export default function OwnerDashboard() {
   ) > 0).length
   const overtimeToday = todayAttendance.reduce((sum, item) => sum + (item.auto_clock_out ? 0 : Number(item.overtime_amt || 0)), 0)
   const absentToday = Math.max(0, workers.filter((worker) => worker.is_active).length - presentToday)
-  const monthlyOvertime = attendance.reduce((sum, item) => sum + (item.auto_clock_out ? 0 : Number(item.overtime_amt || 0)), 0)
+  const monthlyOvertime = attendance
+    .filter((item) => item.att_date.slice(0, 7) === selectedMonth && item.att_date <= today)
+    .reduce((sum, item) => sum + (item.auto_clock_out ? 0 : Number(item.overtime_amt || 0)), 0)
   const autoClockOutsToday = todayAttendance.filter((item) => item.auto_clock_out).length
-  const monthlyAdvances = advances.reduce((sum, item) => sum + Number(item.amount || 0), 0)
+  const monthlyAdvances = advances
+    .filter((item) => item.adv_date.slice(0, 7) === selectedMonth && item.adv_date <= today)
+    .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+  const monthlyPayouts = salaryPayouts
+    .filter((item) => item.payout_date.slice(0, 7) === selectedMonth && item.payout_date <= today)
+    .reduce((sum, item) => sum + Number(item.amount || 0), 0)
   const estimatedPayable = payrollRows.reduce((sum, row) => sum + row.net, 0)
   const workerDetail = selectedWorker
     ? payrollRows.find((row) => row.worker.id === selectedWorker.id)
@@ -735,14 +1104,28 @@ export default function OwnerDashboard() {
     return `${selectedMonth}-${day}`
   })
   const attendanceRows = attendance.filter((record) => (
+    record.att_date.slice(0, 7) === selectedMonth &&
     (!attendanceDateFilter || record.att_date === attendanceDateFilter) &&
     (attendanceTypeFilter === 'all' || (attendanceTypeFilter === 'auto' && record.auto_clock_out))
   ))
 
+  const filteredPayouts = salaryPayouts.filter((payout) => {
+    const worker = workers.find((item) => item.id === payout.worker_id)
+    const query = payoutSearch.trim().toLowerCase()
+    const matchesSearch = !query || `${worker?.name || ''} ${worker?.mobile || ''} ${payout.note || ''} ${payout.payment_mode}`.toLowerCase().includes(query)
+    const matchesWorker = payoutWorkerFilter === 'all' || payout.worker_id === payoutWorkerFilter
+    const matchesMode = payoutModeFilter === 'all' || payout.payment_mode === payoutModeFilter
+    const matchesMonth = !payoutMonthFilter || (
+      payout.payout_date.slice(0, 7) === payoutMonthFilter ||
+      (payout.period_start.slice(0, 7) <= payoutMonthFilter && payout.period_end.slice(0, 7) >= payoutMonthFilter)
+    )
+    return matchesSearch && matchesWorker && matchesMode && matchesMonth
+  })
+
   function downloadPayrollCsv() {
-    const header = ['Worker', 'Mobile', 'Present Days', 'Paid Holidays', 'Late Duration', 'Worked Duration', 'Early Leave Duration', 'Early Leave Earnings', 'Auto Clock-Outs', 'Per Day', 'Per Minute', 'Pieces', 'Overtime Duration', 'Overtime Pay', 'Advances', 'Net Salary']
-    const rows = payrollRows.map(({ worker, presentDays, paidHolidays, lateMinutes, workedMinutes, earlyLeaveMinutes, presentEarnings, autoClockOutCount, perDay, perMinute, workerPieces, overtimeMinutes, overtime, totalAdvances, net }) => [
-      worker.name, worker.mobile, presentDays, paidHolidays, formatDuration(lateMinutes), formatDuration(workedMinutes), formatDuration(earlyLeaveMinutes), presentEarnings.toFixed(2), autoClockOutCount, perDay.toFixed(2), perMinute.toFixed(4), workerPieces, formatDuration(overtimeMinutes), overtime.toFixed(2), totalAdvances.toFixed(2), net.toFixed(2),
+    const header = ['Worker', 'Mobile', 'Present Days', 'Paid Holidays', 'Half Days', 'Late Duration', 'Worked Duration', 'Early Going Count', 'Early Leave Duration', 'Early Going Earnings Impact', 'Earned Salary', 'Auto Clock-Outs', 'Per Day', 'Per Minute', 'Pieces', 'Overtime Duration', 'Overtime Pay', 'Carry Forward', 'Advances This Month', 'Salary Paid This Month', 'Cumulative Salary Paid', 'Net Outstanding']
+    const rows = payrollRows.map(({ worker, presentDays, paidHolidays, halfDays, lateMinutes, workedMinutes, earlyGoingCount, earlyLeaveMinutes, earlyGoingImpact, earnedSalary, autoClockOutCount, perDay, perMinute, workerPieces, overtimeMinutes, overtime, carryForward, totalAdvances, salaryPaid, totalSalaryPaid, net }) => [
+      worker.name, worker.mobile, presentDays, paidHolidays, halfDays, formatDuration(lateMinutes), formatDuration(workedMinutes), earlyGoingCount, formatDuration(earlyLeaveMinutes), earlyGoingImpact.toFixed(2), earnedSalary.toFixed(2), autoClockOutCount, perDay.toFixed(2), perMinute.toFixed(4), workerPieces, formatDuration(overtimeMinutes), overtime.toFixed(2), carryForward.toFixed(2), totalAdvances.toFixed(2), salaryPaid.toFixed(2), totalSalaryPaid.toFixed(2), net.toFixed(2),
     ])
     const csv = [header, ...rows].map((row) => row.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\n')
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
@@ -858,8 +1241,9 @@ export default function OwnerDashboard() {
                   <MetricCard label="Overtime today" value={formatMoney(overtimeToday)} icon="clock" />
                   <MetricCard label="Missed clock-outs today" value={autoClockOutsToday} icon="clock" />
                   <MetricCard label="Month overtime" value={formatMoney(monthlyOvertime)} icon="clock" />
-                  <MetricCard label="Advances" value={formatMoney(monthlyAdvances)} icon="wallet" />
-                  <MetricCard label="Est. payable" value={formatMoney(estimatedPayable)} icon="download" />
+                  <MetricCard label="Advances this month" value={formatMoney(monthlyAdvances)} icon="wallet" />
+                  <MetricCard label="Salary paid this month" value={formatMoney(monthlyPayouts)} icon="wallet" />
+                  <MetricCard label="Net outstanding" value={formatMoney(estimatedPayable)} icon="download" />
                 </div>
                 <div className="rounded-card border border-slate-200 bg-white p-5 shadow-card">
                   <div className="flex items-center justify-between gap-3">
@@ -966,7 +1350,7 @@ export default function OwnerDashboard() {
                   <div className="rounded-card border border-slate-200 bg-white p-5 shadow-card">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Worker profile</p><h3 className="mt-1 font-heading text-xl font-bold text-obsidian">{selectedWorker.name}</h3><p className="mt-1 text-sm text-slate-500">Added {new Date(selectedWorker.created_at).toLocaleString('en-IN')} · {selectedWorker.mobile}</p>{selectedWorker.updated_at && <p className="mt-1 text-xs text-slate-400">Last updated {new Date(selectedWorker.updated_at).toLocaleString('en-IN')}</p>}</div>
-                      <div className="flex gap-2"><button type="button" className="btn-secondary min-h-10 px-3" onClick={() => editWorker(selectedWorker)}>Edit</button>{selectedWorker.is_active && <button type="button" className="btn-secondary min-h-10 border-red-200 px-3 text-red-600" onClick={() => deactivateWorker(selectedWorker)}>Remove</button>}<button type="button" className="btn-secondary min-h-10 px-3" onClick={() => setSelectedWorker(null)}>Close</button></div>
+                      <div className="flex flex-wrap gap-2"><button type="button" className="btn-secondary min-h-10 px-3" disabled={slipBusyWorker === selectedWorker.id} onClick={() => downloadSalarySlip(workerDetail)}>PDF slip</button><button type="button" className="btn-secondary min-h-10 px-3" disabled={slipBusyWorker === selectedWorker.id} onClick={() => shareSalarySlip(workerDetail)}>Share PDF</button><button type="button" className="btn-secondary min-h-10 px-3" onClick={() => openWorkerWhatsApp(workerDetail)}>WhatsApp</button><button type="button" className="btn-secondary min-h-10 px-3" onClick={() => editWorker(selectedWorker)}>Edit</button>{selectedWorker.is_active && <button type="button" className="btn-secondary min-h-10 border-red-200 px-3 text-red-600" onClick={() => deactivateWorker(selectedWorker)}>Remove</button>}<button type="button" className="btn-secondary min-h-10 px-3" onClick={() => setSelectedWorker(null)}>Close</button></div>
                     </div>
                     <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
                       <MetricCard label="Monthly salary" value={formatMoney(selectedWorker.monthly_salary)} />
@@ -981,9 +1365,20 @@ export default function OwnerDashboard() {
                       <MetricCard label="Missed clock-outs" value={workerDetail.autoClockOutCount} />
                       <MetricCard label="Late duration" value={formatDuration(workerDetail.lateMinutes)} />
                       <MetricCard label="Overtime" value={`${formatDuration(workerDetail.overtimeMinutes)} · ${formatMoney(workerDetail.overtime)}`} />
-                      <MetricCard label="Advances" value={formatMoney(workerDetail.totalAdvances)} />
-                      <MetricCard label="Net payable" value={formatMoney(workerDetail.net)} />
+                      <MetricCard label="Advances this month" value={formatMoney(workerDetail.totalAdvances)} />
+                      <MetricCard label="Net pending" value={formatMoney(workerDetail.net)} />
                     </div>
+                    <details className="mt-4 rounded-control border border-slate-200 p-4">
+                      <summary className="cursor-pointer text-sm font-bold text-obsidian">Full ledger details</summary>
+                      <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
+                        <MetricCard label="Half days" value={workerDetail.halfDays} />
+                        <MetricCard label="Early-going impact" value={formatMoney(workerDetail.earlyGoingImpact)} />
+                        <MetricCard label="Advances all time" value={formatMoney(workerDetail.cumulativeAdvances)} />
+                        <MetricCard label="Carry-forward" value={formatMoney(workerDetail.carryForward)} />
+                        <MetricCard label="Salary paid this month" value={formatMoney(workerDetail.salaryPaid)} />
+                        <MetricCard label="Salary paid all time" value={formatMoney(workerDetail.totalSalaryPaid)} />
+                      </div>
+                    </details>
                     <div className="mt-5">
                       <div className="mb-2 flex items-center justify-between"><h4 className="font-bold text-obsidian">{monthLabel} calendar</h4><span className="text-xs text-slate-500">P present · L late · O overtime · H holiday · A absent</span></div>
                       <div className="grid grid-cols-7 gap-1 text-center text-xs">
@@ -1100,6 +1495,91 @@ export default function OwnerDashboard() {
               </div>
             )}
 
+            {tab === 'payouts' && (
+              <div className="space-y-5">
+                <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
+                  <form className="h-fit rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveSalaryPayout}>
+                    <h2 className="font-heading text-lg font-bold text-obsidian">{payoutForm.id ? 'Edit salary payout' : 'Record salary payout'}</h2>
+                    <p className="mt-1 text-sm text-slate-500">Keep salary payments separate from short-term advances.</p>
+                    <label className="field-label mt-4">Worker
+                      <select className="field-input" value={payoutForm.workerId} onChange={(event) => setPayoutForm({ ...payoutForm, workerId: event.target.value })} required disabled={Boolean(payoutForm.id)}>
+                        <option value="">Select worker</option>{workers.map((worker) => <option value={worker.id} key={worker.id}>{worker.name}</option>)}
+                      </select>
+                    </label>
+                    <div className="mt-4 grid grid-cols-2 gap-3">
+                      <label className="field-label">Period from<input className="field-input" type="month" value={payoutForm.periodStart} onChange={(event) => setPayoutForm({ ...payoutForm, periodStart: event.target.value })} required /></label>
+                      <label className="field-label">Period to<input className="field-input" type="month" min={payoutForm.periodStart} value={payoutForm.periodEnd} onChange={(event) => setPayoutForm({ ...payoutForm, periodEnd: event.target.value })} required /></label>
+                    </div>
+                    <label className="field-label mt-4">Payout date<input className="field-input" type="date" value={payoutForm.payoutDate} onChange={(event) => setPayoutForm({ ...payoutForm, payoutDate: event.target.value })} required /></label>
+                    <label className="field-label mt-4">Amount paid<input className="field-input" type="number" min="0.01" step="0.01" value={payoutForm.amount} onChange={(event) => setPayoutForm({ ...payoutForm, amount: event.target.value })} required /></label>
+                    <label className="field-label mt-4">Payment mode
+                      <select className="field-input" value={payoutForm.paymentMode} onChange={(event) => setPayoutForm({ ...payoutForm, paymentMode: event.target.value })}>
+                        <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option>
+                      </select>
+                    </label>
+                    <label className="field-label mt-4">Note (optional)<input className="field-input" maxLength={500} value={payoutForm.note} onChange={(event) => setPayoutForm({ ...payoutForm, note: event.target.value })} placeholder="Festival settlement, month-end…" /></label>
+                    <p className="mt-3 rounded-control bg-blue-50 p-3 text-xs leading-5 text-blue-800">Covered months are for reference. The balance is reduced on the actual payout date, so multi-month payouts are counted once and unpaid balances carry forward.</p>
+                    <button type="submit" className="btn-primary mt-4 w-full">{payoutForm.id ? 'Update payout' : 'Save salary payout'}</button>
+                    {payoutForm.id && <button type="button" className="mt-3 min-h-10 w-full text-sm font-semibold text-slate-500" onClick={resetPayoutForm}>Cancel edit</button>}
+                  </form>
+
+                  <div className="rounded-card border border-slate-200 bg-white p-5 shadow-card">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div><h2 className="font-heading text-lg font-bold text-obsidian">Salary payout history</h2><p className="mt-1 text-sm text-slate-500">{filteredPayouts.length} payout{filteredPayouts.length === 1 ? '' : 's'} · separate from advances</p></div>
+                    </div>
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                      <label className="field-label sm:col-span-2 xl:col-span-1">Search
+                        <input className="field-input" type="search" value={payoutSearch} onChange={(event) => setPayoutSearch(event.target.value)} placeholder="Worker, mobile, note…" />
+                      </label>
+                      <label className="field-label">Worker
+                        <select className="field-input" value={payoutWorkerFilter} onChange={(event) => setPayoutWorkerFilter(event.target.value)}>
+                          <option value="all">All workers</option>{workers.map((worker) => <option value={worker.id} key={worker.id}>{worker.name}</option>)}
+                        </select>
+                      </label>
+                      <label className="field-label">Month / year
+                        <input className="field-input" type="month" value={payoutMonthFilter} onChange={(event) => setPayoutMonthFilter(event.target.value)} />
+                      </label>
+                      <label className="field-label">Payment mode
+                        <select className="field-input" value={payoutModeFilter} onChange={(event) => setPayoutModeFilter(event.target.value)}>
+                          <option value="all">All modes</option><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="mt-4 space-y-3 md:hidden">
+                      {filteredPayouts.map((payout) => {
+                        const worker = workers.find((item) => item.id === payout.worker_id)
+                        const period = payout.period_start === payout.period_end
+                          ? payout.period_start.slice(0, 7)
+                          : `${payout.period_start.slice(0, 7)} – ${payout.period_end.slice(0, 7)}`
+                        return <article className="rounded-control border border-slate-200 p-4" key={payout.id}>
+                          <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate font-bold text-obsidian">{worker?.name || 'Worker'}</p><p className="mt-1 text-xs text-slate-500">{payout.payout_date} · Covers {period}</p></div><p className="shrink-0 font-bold text-obsidian">{formatMoney(payout.amount)}</p></div>
+                          <p className="mt-2 text-xs text-slate-600">{payout.payment_mode.toUpperCase()} · {payout.note || 'No note'}</p>
+                          <div className="mt-3 flex justify-end gap-4 text-sm"><button type="button" className="font-semibold text-cobalt" onClick={() => editSalaryPayout(payout)}>Edit</button><button type="button" className="font-semibold text-red-600" onClick={() => deleteSalaryPayout(payout)}>Delete</button></div>
+                        </article>
+                      })}
+                      {!filteredPayouts.length && <p className="rounded-control bg-slate-50 p-5 text-sm text-slate-500">No salary payouts match these filters.</p>}
+                    </div>
+                    <div className="mt-4 hidden overflow-x-auto md:block">
+                      <table className="w-full text-left text-sm">
+                        <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-3">Worker</th><th className="p-3">Payout date</th><th className="p-3">Period covered</th><th className="p-3">Amount</th><th className="p-3">Mode / note</th><th className="p-3">Actions</th></tr></thead>
+                        <tbody>{filteredPayouts.map((payout) => {
+                          const worker = workers.find((item) => item.id === payout.worker_id)
+                          const period = payout.period_start === payout.period_end
+                            ? payout.period_start.slice(0, 7)
+                            : `${payout.period_start.slice(0, 7)} – ${payout.period_end.slice(0, 7)}`
+                          return <tr className="border-t border-slate-100" key={payout.id}>
+                            <td className="p-3 font-semibold">{worker?.name || 'Worker'}</td><td className="p-3">{payout.payout_date}</td><td className="p-3">{period}</td><td className="p-3 font-bold">{formatMoney(payout.amount)}</td><td className="p-3">{payout.payment_mode.toUpperCase()} · {payout.note || '—'}</td>
+                            <td className="p-3"><div className="flex gap-3"><button type="button" className="font-semibold text-cobalt" onClick={() => editSalaryPayout(payout)}>Edit</button><button type="button" className="font-semibold text-red-600" onClick={() => deleteSalaryPayout(payout)}>Delete</button></div></td>
+                          </tr>
+                        })}</tbody>
+                      </table>
+                      {!filteredPayouts.length && <p className="p-5 text-sm text-slate-500">No salary payouts match these filters.</p>}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {tab === 'holidays' && (
               <div className="rounded-card border border-slate-200 bg-white p-5 shadow-card">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1172,16 +1652,40 @@ export default function OwnerDashboard() {
             {tab === 'payroll' && (
               <div className="rounded-card border border-slate-200 bg-white p-5 shadow-card">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div><h2 className="font-heading text-lg font-bold text-obsidian">Monthly payroll</h2><p className="mt-1 text-sm text-slate-600">Salary: {shop.salary_basis === 'actual' ? 'Actual month days' : 'Fixed 30 days'} · {Number(shop.shift_hours || 8)} shift hours</p><p className="mt-1 text-xs text-slate-500">OT / minute = monthly salary ÷ salary divisor ÷ shift hours ÷ 60. Grace: {Number(shop.overtime_grace_minutes ?? 30)} minutes; after grace is exceeded, all extra minutes are counted.</p></div>
+                  <div><h2 className="font-heading text-lg font-bold text-obsidian">{monthLabel} payroll & ledger</h2><p className="mt-1 text-sm text-slate-600">Salary: {shop.salary_basis === 'actual' ? 'Actual month days' : 'Fixed 30 days'} · {Number(shop.shift_hours || 8)} shift hours</p><p className="mt-1 text-xs text-slate-500">OT / minute = monthly salary ÷ salary divisor ÷ shift hours ÷ 60. Payouts reduce the running balance on their payout date; prior unpaid balance carries forward.</p><p className="mt-1 text-xs text-slate-500">WhatsApp opens a direct chat with the balance summary. Share PDF uses the device share sheet where available; otherwise download the PDF to attach manually.</p></div>
                   <button type="button" className="btn-primary" onClick={downloadPayrollCsv}><Icon name="download" /> Download CSV</button>
                 </div>
-                <div className="mt-5 overflow-x-auto">
+                <div className="mt-5 space-y-3 md:hidden">
+                  {payrollRows.map((row) => (
+                    <article className="rounded-control border border-slate-200 p-4" key={row.worker.id}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0"><p className="truncate font-bold text-obsidian">{row.worker.name}</p><p className="mt-1 text-xs text-slate-500">{row.presentDays} present · {row.paidHolidays} paid holidays · {row.halfDays} half days</p></div>
+                        <div className="shrink-0 text-right"><p className="text-xs text-slate-500">Net pending</p><p className="font-bold text-obsidian">{formatMoney(row.net)}</p></div>
+                      </div>
+                      <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                        <p className="text-slate-600">Earned <strong className="text-obsidian">{formatMoney(row.grossEarnings)}</strong></p>
+                        <p className="text-slate-600">Carry-forward <strong className="text-obsidian">{formatMoney(row.carryForward)}</strong></p>
+                        <p className="text-slate-600">Advances <strong className="text-obsidian">{formatMoney(row.totalAdvances)}</strong></p>
+                        <p className="text-slate-600">Salary paid <strong className="text-obsidian">{formatMoney(row.salaryPaid)}</strong></p>
+                        <p className="text-slate-600">Worked <strong className="text-obsidian">{formatDuration(row.workedMinutes)}</strong></p>
+                        <p className="text-slate-600">Overtime <strong className="text-obsidian">{formatDuration(row.overtimeMinutes)}</strong></p>
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button type="button" className="btn-secondary min-h-9 px-3 text-xs" disabled={slipBusyWorker === row.worker.id} onClick={() => downloadSalarySlip(row)}>PDF slip</button>
+                        <button type="button" className="btn-secondary min-h-9 px-3 text-xs" disabled={slipBusyWorker === row.worker.id} onClick={() => shareSalarySlip(row)}>Share PDF</button>
+                        <button type="button" className="btn-secondary min-h-9 px-3 text-xs" onClick={() => openWorkerWhatsApp(row)}>WhatsApp chat</button>
+                      </div>
+                    </article>
+                  ))}
+                  {!payrollRows.length && <p className="rounded-control bg-slate-50 p-5 text-sm text-slate-500">No worker payroll to show.</p>}
+                </div>
+                <div className="mt-5 hidden overflow-x-auto md:block">
                   <table className="w-full text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-4">Worker</th><th className="p-4">Present</th><th className="p-4">Holidays</th><th className="p-4">Late</th><th className="p-4">Worked</th><th className="p-4">Early leave</th><th className="p-4">Earnings</th><th className="p-4">Pieces</th><th className="p-4">OT / pay</th><th className="p-4">₹ / min</th><th className="p-4">Advances</th><th className="p-4">Net</th><th className="p-4">Share</th></tr></thead>
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-4">Worker</th><th className="p-4">Present / half</th><th className="p-4">Paid holidays</th><th className="p-4">Worked</th><th className="p-4">Early going</th><th className="p-4">Gross earned</th><th className="p-4">OT / pay</th><th className="p-4">Carry forward</th><th className="p-4">Advances</th><th className="p-4">Salary paid</th><th className="p-4">Net pending</th><th className="p-4">Slip / share</th></tr></thead>
                     <tbody>{payrollRows.map((row) => (
                       <tr className="border-t border-slate-100" key={row.worker.id}>
-                        <td className="p-4 font-semibold">{row.worker.name}</td><td className="p-4">{row.presentDays}</td><td className="p-4">{row.paidHolidays}</td><td className="p-4">{formatDuration(row.lateMinutes)}</td><td className="p-4">{formatDuration(row.workedMinutes)}</td><td className="p-4">{formatDuration(row.earlyLeaveMinutes)}</td><td className="p-4">{formatMoney(row.presentEarnings)}{row.autoClockOutCount > 0 && <p className="text-xs text-amber-800">{row.autoClockOutCount} missed out</p>}</td><td className="p-4">{row.workerPieces}</td><td className="p-4">{formatDuration(row.overtimeMinutes)} · {formatMoney(row.overtime)}</td><td className="p-4">{formatMoney(row.perMinute)}</td><td className="p-4">{formatMoney(row.totalAdvances)}</td><td className="p-4 font-bold">{formatMoney(row.net)}</td>
-                        <td className="p-4"><a className="font-semibold text-emerald-700" target="_blank" rel="noreferrer" href={`https://wa.me/91${row.worker.mobile}?text=${encodeURIComponent(`TallyGo salary slip: ${formatMoney(row.net)} for ${monthLabel}`)}`}>WhatsApp</a></td>
+                        <td className="p-4 font-semibold">{row.worker.name}{row.autoClockOutCount > 0 && <p className="text-xs text-amber-800">{row.autoClockOutCount} missed clock-out</p>}</td><td className="p-4">{row.presentDays} / {row.halfDays}</td><td className="p-4">{row.paidHolidays}</td><td className="p-4">{formatDuration(row.workedMinutes)}</td><td className="p-4">{row.earlyGoingCount} · {formatDuration(row.earlyLeaveMinutes)}</td><td className="p-4">{formatMoney(row.grossEarnings)}</td><td className="p-4">{formatDuration(row.overtimeMinutes)} · {formatMoney(row.overtime)}</td><td className="p-4">{formatMoney(row.carryForward)}</td><td className="p-4">{formatMoney(row.totalAdvances)}</td><td className="p-4">{formatMoney(row.salaryPaid)}</td><td className="p-4 font-bold">{formatMoney(row.net)}</td>
+                        <td className="p-4"><div className="flex min-w-48 flex-wrap gap-2"><button type="button" className="font-semibold text-cobalt" disabled={slipBusyWorker === row.worker.id} onClick={() => downloadSalarySlip(row)}>PDF</button><button type="button" className="font-semibold text-cobalt" disabled={slipBusyWorker === row.worker.id} onClick={() => shareSalarySlip(row)}>Share</button><button type="button" className="font-semibold text-emerald-700" onClick={() => openWorkerWhatsApp(row)}>WhatsApp</button></div></td>
                       </tr>
                     ))}</tbody>
                   </table>
