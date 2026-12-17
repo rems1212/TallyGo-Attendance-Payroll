@@ -1,6 +1,6 @@
 # TallyGo — Attendance & Payroll
 
-React PWA for owner and worker authentication, shop setup, geofenced attendance, worker history, holidays, advances, and payroll.
+React PWA for owner and worker authentication, shop setup, geofenced attendance, worker history, holidays, separate advances and salary payouts, and payroll.
 
 ## Stack
 
@@ -8,7 +8,7 @@ React PWA for owner and worker authentication, shop setup, geofenced attendance,
 - Tailwind CSS
 - Supabase PostgreSQL, Auth, RLS, and Storage
 - vite-plugin-pwa
-- XLSX export
+- CSV payroll export
 - Browser MediaDevices, Geolocation, Canvas compression, and localStorage offline queue
 
 ## Setup
@@ -37,11 +37,14 @@ For owner email confirmation, set the Supabase Auth Site URL to `https://rems121
 - `202612160002_phase2_3_4_operational.sql`: owner worker management, payroll access, paid Sundays and national holidays, Super Admin shop management, and scheduled selfie cleanup.
 - `202612170001_owner_workspace_features.sql`: shift/late/overtime settings, worker clock-out fields, owner-scoped QR code storage, attendance delete access, and tenant-scoped owner access to attendance selfies.
 - `202612170002_clock_out_earnings_auto.sql`: checkout location and worked/earned fields, race-safe server clock-out, and automatic missed clock-out after shift-end + 180 minutes.
+- `202612170003_salary_payout_ledger.sql`: owner-scoped salary payout records, covered period, actual payout date, payment mode, and payout history access.
 
 Apply only migrations that are not already present in the target database, in version order. The Phase 1 corrective migration must succeed before the operational migration. Review both corrective migrations against the target catalog before applying them; neither reruns the initial schema migration.
 If PostgREST still returns a missing-relation/function response after applying it, verify that `public` is included in the project's **API → Exposed schemas** setting and that the schema cache has reloaded.
 
 The owner workspace supports manual attendance changes, monthly worker calendars/payroll, QR management, and owner profile updates. Worker clock-out requires an online photo/location check but is allowed from any location; the coordinates are retained for the attendance record without a geofence distance check. Early clock-outs earn the exact completed worked minutes at the unrounded per-minute rate. Durations display as hours and remaining minutes. Overtime is calculated server-side from shift end: it starts only after the configured grace period is exceeded, then includes all extra minutes from shift end (including the grace minutes). If a worker has not clocked out by 180 minutes after shift end, a scheduled server task closes the shift at that cutoff, records zero overtime, and marks it as “Auto Clock-Out • Missed.” Payroll uses the unrounded per-minute rate and rounds final amounts to paise.
+
+Advances remain short-term worker loans; salary payments are recorded separately in the Salary Payouts history. Payout covered months are descriptive, while the actual payout date determines when the running balance is reduced, so a multi-month settlement is deducted only once. Unpaid earnings carry forward into later payroll periods. Half-day is a reporting category for a present shift with at least one minute worked and no more than half of the configured shift; it does not replace the exact minute-based early-leave earnings already stored for the attendance record. Salary and ledger PDFs include attendance/overtime, itemized advances and payouts, cumulative totals, last payout, and the current outstanding balance. Owners can download/share the PDF and open the worker's direct WhatsApp chat with a concise balance summary.
 
 ### Worker Edge Function
 
