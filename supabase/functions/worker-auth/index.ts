@@ -54,15 +54,27 @@ function getClientAddress(request: Request) {
   return forwarded || request.headers.get('cf-connecting-ip') || 'unknown'
 }
 
-function getIndiaDate() {
+function getIndiaDate(dayOffset = 0) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(new Date())
+  }).formatToParts(new Date(Date.now() + dayOffset * 24 * 60 * 60 * 1000))
   const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]))
   return `${values.year}-${values.month}-${values.day}`
+}
+
+function getShiftEndTimestamp(attendanceDate: string, shiftStart: string, shiftEnd: string) {
+  const toMinutes = (time: string) => {
+    const [hours, minutes] = time.slice(0, 5).split(':').map(Number)
+    return hours * 60 + minutes
+  }
+  const shiftEndDate = new Date(`${attendanceDate}T${shiftEnd.slice(0, 5)}:00+05:30`)
+  if (toMinutes(shiftEnd) <= toMinutes(shiftStart)) {
+    shiftEndDate.setTime(shiftEndDate.getTime() + 24 * 60 * 60 * 1000)
+  }
+  return shiftEndDate
 }
 
 function getBearerToken(request: Request) {
@@ -135,7 +147,7 @@ async function getWorkerSession(token: string) {
 
   const { data: shop, error: shopError } = await serviceClient
     .from('shops')
-    .select('shop_name, location_mode, shop_lat, shop_lng, salary_basis, plan_status, trial_ends_at')
+    .select('shop_name, location_mode, shop_lat, shop_lng, salary_basis, plan_status, trial_ends_at, shift_start, shift_end, shift_hours, late_allowance_minutes, overtime_grace_minutes')
     .eq('id', worker.shop_id)
     .maybeSingle()
 
@@ -150,7 +162,7 @@ async function getWorkerSession(token: string) {
   const [attendanceResult, holidayResult] = await Promise.all([
     serviceClient
       .from('attendance')
-      .select('id')
+      .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status')
       .eq('worker_id', worker.id)
       .eq('att_date', today)
       .maybeSingle(),
@@ -164,8 +176,19 @@ async function getWorkerSession(token: string) {
   if (attendanceResult.error || holidayResult.error) {
     throw new Error('Worker attendance status lookup failed.')
   }
-  const attendance = attendanceResult.data
+  let attendance = attendanceResult.data
   const holiday = holidayResult.data
+  if (!attendance && shop.shift_start && shop.shift_end && shop.shift_end <= shop.shift_start) {
+    const { data: overnightAttendance, error: overnightError } = await serviceClient
+      .from('attendance')
+      .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status')
+      .eq('worker_id', worker.id)
+      .eq('att_date', getIndiaDate(-1))
+      .is('check_out_time', null)
+      .maybeSingle()
+    if (overnightError) throw new Error('Worker overnight attendance lookup failed.')
+    attendance = overnightAttendance
+  }
   const attendanceDone = Boolean(attendance)
   const holidayEnabled = Boolean(holiday?.is_paid_holiday)
   const cameraRequired = !attendanceDone && !holidayEnabled
@@ -179,7 +202,7 @@ async function getWorkerSession(token: string) {
     await Promise.all([
       serviceClient
         .from('attendance')
-        .select('att_date, status, pieces_done, overtime_amt')
+          .select('att_date, status, check_in_time, check_out_time, pieces_done, overtime_minutes, overtime_amt')
         .eq('worker_id', worker.id)
         .gte('att_date', monthStart)
         .order('att_date', { ascending: false }),
@@ -205,6 +228,7 @@ async function getWorkerSession(token: string) {
     expires_at: session.expires_at,
     attendance_done: attendanceDone,
     camera_required: cameraRequired,
+    today_attendance: attendance || null,
     attendance_records: attendanceRecordsResult.data || [],
     advance_records: advanceRecordsResult.data || [],
     holiday_records: holidayRecordsResult.data || [],
@@ -216,6 +240,13 @@ async function getWorkerSession(token: string) {
       monthly_salary: worker.monthly_salary,
       per_day_rate: perDayRate,
       piece_rate: worker.piece_rate,
+    },
+    shop: {
+      shift_start: shop.shift_start,
+      shift_end: shop.shift_end,
+      shift_hours: shop.shift_hours,
+      late_allowance_minutes: shop.late_allowance_minutes,
+      overtime_grace_minutes: shop.overtime_grace_minutes,
     },
   }
 }
@@ -410,12 +441,12 @@ Deno.serve(async (request: Request) => {
       }
       const { data: existing, error: existingError } = await serviceClient
         .from('attendance')
-        .select('id')
+        .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status')
         .eq('worker_id', session.worker.worker_id)
         .eq('att_date', attendanceDate)
         .maybeSingle()
       if (existingError) return respond(503, { error: 'Unable to verify today’s attendance.' })
-      if (existing) return respond(200, { ok: true, attendance_done: true })
+      if (existing) return respond(200, { ok: true, attendance_done: true, today_attendance: existing })
 
       const { data: shop, error: shopError } = await serviceClient
         .from('shops')
@@ -465,7 +496,7 @@ Deno.serve(async (request: Request) => {
         return respond(503, { error: 'Unable to upload the selfie. Please retry.' })
       }
 
-      const { error: attendanceError } = await serviceClient
+      const { data: insertedAttendance, error: attendanceError } = await serviceClient
         .from('attendance')
         .insert({
           shop_id: session.worker.shop_id,
@@ -479,9 +510,22 @@ Deno.serve(async (request: Request) => {
           pieces_done: pieces,
           overtime_amt: overtimeAmount,
         })
+        .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status')
+        .single()
       if (attendanceError) {
         await serviceClient.storage.from('selfies').remove([selfiePath])
-        if (attendanceError.code === '23505') return respond(200, { ok: true, attendance_done: true })
+        if (attendanceError.code === '23505') {
+          const { data: duplicateAttendance, error: duplicateError } = await serviceClient
+            .from('attendance')
+            .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status')
+            .eq('worker_id', session.worker.worker_id)
+            .eq('att_date', attendanceDate)
+            .maybeSingle()
+          if (duplicateError || !duplicateAttendance) {
+            return respond(503, { error: 'Attendance was created but could not be refreshed. Reload your worker portal.' })
+          }
+          return respond(200, { ok: true, attendance_done: true, today_attendance: duplicateAttendance })
+        }
         console.error('Attendance insert failed:', attendanceError.code || 'unknown')
         return respond(503, { error: 'Unable to save attendance. Please retry.' })
       }
@@ -492,6 +536,138 @@ Deno.serve(async (request: Request) => {
         att_date: attendanceDate,
         selfie_path: selfiePath,
         distance_meters: distanceMeters,
+        today_attendance: insertedAttendance,
+      })
+    }
+
+    if (body.action === 'clock_out') {
+      const token = getBearerToken(request)
+      if (!token) return respond(401, { error: 'Worker session is required.' })
+      const session = await getWorkerSession(token)
+      if (!session) return respond(401, { error: 'Worker session expired. Please login again.' })
+
+      const latitude = body.latitude
+      const longitude = body.longitude
+      const selfie = typeof body.selfie === 'string' ? body.selfie : ''
+      if (
+        typeof latitude !== 'number' || !Number.isFinite(latitude) ||
+        latitude < -90 || latitude > 90 ||
+        typeof longitude !== 'number' || !Number.isFinite(longitude) ||
+        longitude < -180 || longitude > 180
+      ) {
+        return respond(400, { error: 'Current location is required.' })
+      }
+      if (!selfie) return respond(400, { error: 'A clock-out selfie is required.' })
+
+      const today = getIndiaDate()
+      const { data: attendance, error: attendanceLookupError } = await serviceClient
+        .from('attendance')
+        .select('id, att_date, check_out_time')
+        .eq('worker_id', session.worker.worker_id)
+        .eq('att_date', today)
+        .maybeSingle()
+      if (attendanceLookupError) return respond(503, { error: 'Unable to verify today’s attendance.' })
+      let openAttendance = attendance
+      if (!openAttendance) {
+        const { data: overnightAttendance, error: overnightError } = await serviceClient
+          .from('attendance')
+          .select('id, att_date, check_out_time')
+          .eq('worker_id', session.worker.worker_id)
+          .eq('att_date', getIndiaDate(-1))
+          .is('check_out_time', null)
+          .maybeSingle()
+        if (overnightError) return respond(503, { error: 'Unable to verify overnight attendance.' })
+        openAttendance = overnightAttendance
+      }
+      if (!openAttendance) return respond(409, { error: 'Clock in before trying to clock out.' })
+      if (openAttendance.check_out_time) return respond(409, { error: 'You have already clocked out today.' })
+
+      const { data: shop, error: shopError } = await serviceClient
+        .from('shops')
+        .select('location_mode, shop_lat, shop_lng, salary_basis, shift_start, shift_end, shift_hours, overtime_grace_minutes, plan_status')
+        .eq('id', session.worker.shop_id)
+        .maybeSingle()
+      if (shopError || !shop) return respond(503, { error: 'Shop settings are unavailable.' })
+      if (shop.plan_status === 'suspended') {
+        return respond(403, { error: 'This shop subscription is suspended.' })
+      }
+      if (!shop.shift_start || !shop.shift_end || !Number.isFinite(Number(shop.shift_hours)) || Number(shop.shift_hours) <= 0) {
+        return respond(409, { error: 'The owner must set shift start, shift end, and shift hours before clock-out.' })
+      }
+
+      let distanceMeters: number | null = null
+      if (shop.location_mode === 'fixed') {
+        if (!Number.isFinite(shop.shop_lat) || !Number.isFinite(shop.shop_lng)) {
+          return respond(409, { error: 'Shop location has not been set.' })
+        }
+        distanceMeters = haversineDistanceMeters(latitude, longitude, shop.shop_lat, shop.shop_lng)
+        if (distanceMeters > 50) {
+          return respond(403, {
+            error: `You are ${Math.round(distanceMeters)} meters away. Move within 50 meters of the shop.`,
+            distance_meters: Math.round(distanceMeters),
+          })
+        }
+      }
+
+      let selfieBytes: Uint8Array
+      try {
+        selfieBytes = decodeBase64(selfie)
+      } catch (error) {
+        return respond(400, { error: error instanceof Error ? error.message : 'Invalid selfie.' })
+      }
+
+      const now = new Date()
+      const shiftEnd = getShiftEndTimestamp(openAttendance.att_date, shop.shift_start, shop.shift_end)
+      if (now.getTime() - shiftEnd.getTime() > 24 * 60 * 60 * 1000) {
+        return respond(409, { error: 'This shift is too old to clock out. Please ask the owner to correct attendance.' })
+      }
+      const selfiePath = `${session.worker.shop_id}/${session.worker.worker_id}_${openAttendance.att_date}_out_${Date.now()}.jpg`
+      const { error: uploadError } = await serviceClient.storage
+        .from('selfies')
+        .upload(selfiePath, selfieBytes, { contentType: 'image/jpeg', upsert: false })
+      if (uploadError) {
+        console.error('Clock-out selfie upload failed:', uploadError.message)
+        return respond(503, { error: 'Unable to upload the clock-out selfie. Please retry.' })
+      }
+
+      const minutesAfterShift = Math.max(0, Math.floor((now.getTime() - shiftEnd.getTime()) / 60000))
+      const overtimeGraceMinutes = Math.max(0, Number(shop.overtime_grace_minutes || 0))
+      const overtimeMinutes = minutesAfterShift > overtimeGraceMinutes ? minutesAfterShift : 0
+      const [year, month] = openAttendance.att_date.split('-').map(Number)
+      const divisor = shop.salary_basis === 'actual' ? new Date(year, month, 0).getDate() : 30
+      const perMinuteRate = Number(session.worker.monthly_salary || 0) /
+        divisor / Number(shop.shift_hours) / 60
+      const overtimeAmount = Math.round(overtimeMinutes * perMinuteRate * 100) / 100
+
+      const { data: updatedAttendance, error: updateError } = await serviceClient
+        .from('attendance')
+        .update({
+          check_out_time: now.toISOString(),
+          selfie_out_path: selfiePath,
+          overtime_minutes: overtimeMinutes,
+          overtime_amt: overtimeAmount,
+        })
+        .eq('id', openAttendance.id)
+        .is('check_out_time', null)
+        .select('id, att_date, check_in_time, check_out_time, selfie_path, selfie_out_path, status')
+        .maybeSingle()
+      if (updateError || !updatedAttendance) {
+        await serviceClient.storage.from('selfies').remove([selfiePath])
+        if (updateError) console.error('Clock-out update failed:', updateError.code || 'unknown')
+        return respond(updateError ? 503 : 409, {
+          error: updateError ? 'Unable to save clock-out. Please retry.' : 'You have already clocked out.',
+        })
+      }
+
+      return respond(200, {
+        ok: true,
+        clocked_out: true,
+        check_out_time: now.toISOString(),
+        overtime_minutes: overtimeMinutes,
+        overtime_amt: overtimeAmount,
+        overtime_grace_minutes: overtimeGraceMinutes,
+        distance_meters: distanceMeters,
+        today_attendance: updatedAttendance,
       })
     }
 

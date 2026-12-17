@@ -35,9 +35,12 @@ For owner email confirmation, set the Supabase Auth Site URL to `https://rems121
 - `202612150004_phase1_hardening.sql`: legacy worker PIN RPC hardening.
 - `202612160001_phase1_security_and_auth.sql`: corrective Phase 1 migration for least-privilege grants, owner-scoped RLS, shop provisioning, private worker sessions/rate limits, admin allowlisting, and preservation of history on deletion.
 - `202612160002_phase2_3_4_operational.sql`: owner worker management, payroll access, paid Sundays and national holidays, Super Admin shop management, and scheduled selfie cleanup.
+- `202612170001_owner_workspace_features.sql`: shift/late/overtime settings, worker clock-out fields, owner-scoped QR code storage, attendance delete access, and tenant-scoped owner access to attendance selfies.
 
 Apply only migrations that are not already present in the target database, in version order. The Phase 1 corrective migration must succeed before the operational migration. Review both corrective migrations against the target catalog before applying them; neither reruns the initial schema migration.
 If PostgREST still returns a missing-relation/function response after applying it, verify that `public` is included in the project's **API → Exposed schemas** setting and that the schema cache has reloaded.
+
+The owner workspace supports manual attendance changes, monthly worker calendars/payroll, QR management, and owner profile updates. Worker clock-out requires an online photo/location check. Overtime is calculated server-side from the shift end: it starts only after the configured grace period is exceeded, and then includes all extra minutes from shift end (including the grace minutes). Payroll uses the unrounded per-minute rate and rounds the final overtime amount to paise.
 
 ### Worker Edge Function
 
@@ -57,7 +60,7 @@ Set that value as `WORKER_LOGIN_HMAC_SECRET` in Supabase Edge Function secrets. 
 
 Workers authenticate through this server-side function. It verifies PIN hashes, rejects ambiguous mobile/PIN matches across shops, applies attempt limits, and issues a revocable 12-hour opaque session token. The frontend stores only that token in `sessionStorage` and asks the server to verify it on protected-route entry.
 
-The function validates shop access, applies the horizontal 50-meter geofence, stores compressed selfies in the private bucket, and writes attendance using the service role. Storage object RLS remains deny-by-default for browser clients; only the server-side function manages selfie files. The shop owner can seed Sundays and Indian national holidays; state and local holidays can be added from the Holidays panel. Offline check-ins are queued per worker and synced after connectivity returns.
+The function validates shop access, applies the horizontal 50-meter geofence, stores compressed clock-in/clock-out selfies in the private bucket, and writes attendance using the service role. Browser clients cannot upload or delete selfie objects; owners can read only their own shop's photos through short-lived signed URLs. The shop owner can seed Sundays and Indian national holidays; state and local holidays can be added from the Holidays panel. Offline check-ins are queued per worker and synced after connectivity returns. Clock-out requires an online photo/location check so overtime is calculated from server time.
 
 The operational migration schedules `delete_expired_selfies()` daily when `pg_cron` is available. The cleanup removes only Storage objects older than 45 days; attendance rows remain intact.
 
@@ -102,6 +105,7 @@ supabase/
 
 ```powershell
 npm run check
+npm test
 npm run dev
 ```
 

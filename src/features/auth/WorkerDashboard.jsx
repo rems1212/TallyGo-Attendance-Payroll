@@ -8,6 +8,7 @@ export default function WorkerDashboard({
   attendance_records = [],
   advance_records = [],
   holiday_records = [],
+  today_attendance = null,
 }) {
   const navigate = useNavigate()
   const [submitting, setSubmitting] = useState(false)
@@ -16,6 +17,7 @@ export default function WorkerDashboard({
   const paidHolidayCount = holiday_records.filter((item) => item.is_paid_holiday).length
   const totalPieces = attendance_records.reduce((sum, item) => sum + Number(item.pieces_done || 0), 0)
   const pieceEarnings = totalPieces * Number(worker.piece_rate || 0)
+  const overtimeMinutes = attendance_records.reduce((sum, item) => sum + Number(item.overtime_minutes || 0), 0)
   const overtime = attendance_records.reduce((sum, item) => sum + Number(item.overtime_amt || 0), 0)
   const advances = advance_records.reduce((sum, item) => sum + Number(item.amount || 0), 0)
   const earnedPay = (presentCount + paidHolidayCount) * Number(worker.per_day_rate || 0) + pieceEarnings + overtime
@@ -90,10 +92,30 @@ export default function WorkerDashboard({
         )}
         <div className="rounded-card border border-slate-200 bg-white p-6 shadow-card">
           <h2 className="font-heading text-lg font-bold text-obsidian">Welcome, {worker.worker_name}</h2>
+          {today_attendance && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-control border border-slate-200 bg-slate-50 p-4">
+              <div>
+                <p className="text-sm font-bold text-obsidian">
+                  {today_attendance.check_out_time ? 'Shift complete' : 'You are clocked in'}
+                </p>
+                <p className="mt-1 text-xs text-slate-600">
+                  In {formatTime(today_attendance.check_in_time)}
+                  {today_attendance.check_out_time && ` · Out ${formatTime(today_attendance.check_out_time)}`}
+                </p>
+              </div>
+              {!today_attendance.check_out_time && (
+                <button type="button" className="btn-primary min-h-11 px-4" onClick={() => navigate('/staff/camera')}>
+                  Clock Out with Photo
+                </button>
+              )}
+            </div>
+          )}
           <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
             <Metric label="Present days" value={presentCount} />
             <Metric label="Paid holidays" value={paidHolidayCount} />
             <Metric label="Pieces" value={totalPieces} />
+            <Metric label="Overtime minutes" value={overtimeMinutes} />
+            <Metric label="Overtime pay" value={formatMoney(overtime)} />
             <Metric label="Earned pay" value={formatMoney(earnedPay)} />
             <Metric label="Advances" value={formatMoney(advances)} />
             <Metric label="Net balance" value={formatMoney(netBalance)} />
@@ -126,6 +148,12 @@ function formatMoney(value) {
     currency: 'INR',
     maximumFractionDigits: 0,
   }).format(Number(value || 0))
+}
+
+function formatTime(value) {
+  return value
+    ? new Date(value).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })
+    : '—'
 }
 
 function Metric({ label, value }) {

@@ -158,11 +158,21 @@ export function WorkerRoute({ children }) {
       </main>
     )
   }
-  if (workerData?.camera_required && location.pathname !== '/staff/camera') {
+  const canClockIn = workerData?.camera_required && !workerData?.today_attendance
+  const canClockOut = Boolean(workerData?.today_attendance && !workerData.today_attendance.check_out_time)
+  if (canClockIn && location.pathname !== '/staff/camera') {
     return <Navigate to="/staff/camera" replace />
   }
-  if (!workerData?.camera_required && location.pathname === '/staff/camera') {
+  if (!canClockIn && !canClockOut && location.pathname === '/staff/camera') {
     return <Navigate to="/staff/dashboard" replace />
   }
-  return children({ worker, ...workerData })
+  const updateAttendance = (todayAttendance) => {
+    setWorkerData((current) => ({
+      ...current,
+      today_attendance: todayAttendance,
+      attendance_done: true,
+      camera_required: false,
+    }))
+  }
+  return children({ worker, ...workerData, updateAttendance })
 }
