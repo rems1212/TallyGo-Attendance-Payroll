@@ -149,7 +149,20 @@ function decodeBase64(value: string) {
   return bytes
 }
 
-async function getWorkerSession(token: string) {
+async function fetchAllRows<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+) {
+  const rows: T[] = []
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await fetchPage(from, from + 999)
+    if (error) throw new Error(`Worker history lookup failed (${error.message}).`)
+    const page = data || []
+    rows.push(...page)
+    if (page.length < 1000) return rows
+  }
+}
+
+async function getWorkerSession(token: string, includeHistory = false) {
   if (!serviceClient) throw new Error('Worker auth service is not configured.')
 
   const tokenHash = await digest(token)
@@ -165,7 +178,7 @@ async function getWorkerSession(token: string) {
 
   const { data: worker, error: workerError } = await serviceClient
     .from('workers')
-    .select('id, name, shop_id, is_active, monthly_salary, per_day_rate, piece_rate')
+    .select('id, name, mobile, shop_id, is_active, monthly_salary, per_day_rate, piece_rate, created_at')
     .eq('id', session.worker_id)
     .maybeSingle()
 
@@ -237,32 +250,41 @@ async function getWorkerSession(token: string) {
     ? new Date(getShiftEndTimestamp(attendance.att_date, shop.shift_start, shop.shift_end).getTime() + 180 * 60000).toISOString()
     : null
 
-  const monthStart = `${today.slice(0, 7)}-01`
-  const [attendanceRecordsResult, advanceRecordsResult, holidayRecordsResult] =
-    await Promise.all([
-      serviceClient
-        .from('attendance')
-          .select('att_date, status, check_in_time, check_out_time, pieces_done, worked_minutes, early_leave_minutes, earned_amount, auto_clock_out, overtime_minutes, overtime_amt')
-        .eq('worker_id', worker.id)
-        .gte('att_date', monthStart)
-        .order('att_date', { ascending: false }),
-      serviceClient
-        .from('advances')
-        .select('adv_date, amount, note')
-        .eq('worker_id', worker.id)
-        .gte('adv_date', monthStart)
-        .order('adv_date', { ascending: false }),
-      serviceClient
-        .from('shop_holidays')
-        .select('holiday_date, title, is_paid_holiday')
-        .eq('shop_id', worker.shop_id)
-        .gte('holiday_date', monthStart)
-        .lte('holiday_date', today)
-        .order('holiday_date', { ascending: false }),
-    ])
-  if (attendanceRecordsResult.error || advanceRecordsResult.error || holidayRecordsResult.error) {
-    throw new Error('Worker history lookup failed.')
-  }
+  const [attendanceRecords, advanceRecords, holidayRecords, payoutRecords] = includeHistory
+    ? await Promise.all([
+        fetchAllRows((from, to) => serviceClient
+          .from('attendance')
+          .select('id, worker_id, att_date, status, check_in_time, check_out_time, pieces_done, worked_minutes, early_leave_minutes, earned_amount, auto_clock_out, overtime_minutes, overtime_amt')
+          .eq('worker_id', worker.id)
+          .lte('att_date', today)
+          .order('att_date', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to)),
+        fetchAllRows((from, to) => serviceClient
+          .from('advances')
+          .select('id, worker_id, adv_date, amount, note')
+          .eq('worker_id', worker.id)
+          .lte('adv_date', today)
+          .order('adv_date', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to)),
+        fetchAllRows((from, to) => serviceClient
+          .from('shop_holidays')
+          .select('holiday_date, title, is_paid_holiday')
+          .eq('shop_id', worker.shop_id)
+          .lte('holiday_date', today)
+          .order('holiday_date', { ascending: false })
+          .range(from, to)),
+        fetchAllRows((from, to) => serviceClient
+          .from('salary_payouts')
+          .select('id, worker_id, period_start, period_end, payout_date, amount, payment_mode, note')
+          .eq('worker_id', worker.id)
+          .lte('payout_date', today)
+          .order('payout_date', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to)),
+      ])
+    : [[], [], [], []]
 
   return {
     expires_at: session.expires_at,
@@ -270,12 +292,15 @@ async function getWorkerSession(token: string) {
     camera_required: cameraRequired,
     today_attendance: attendance || null,
     auto_clock_out_at: autoClockOutAt,
-    attendance_records: attendanceRecordsResult.data || [],
-    advance_records: advanceRecordsResult.data || [],
-    holiday_records: holidayRecordsResult.data || [],
+    attendance_records: attendanceRecords,
+    advance_records: advanceRecords,
+    holiday_records: holidayRecords,
+    payout_records: payoutRecords,
     worker: {
       worker_id: worker.id,
       worker_name: worker.name,
+      mobile: worker.mobile,
+      created_at: worker.created_at,
       shop_id: worker.shop_id,
       shop_name: shop.shop_name,
       monthly_salary: worker.monthly_salary,
@@ -284,6 +309,7 @@ async function getWorkerSession(token: string) {
       piece_rate: worker.piece_rate,
     },
     shop: {
+      salary_basis: shop.salary_basis,
       shift_start: shop.shift_start,
       shift_end: shop.shift_end,
       shift_hours: shiftHours,
@@ -437,7 +463,8 @@ Deno.serve(async (request: Request) => {
     if (body.action === 'session') {
       const token = getBearerToken(request)
       if (!token) return respond(401, { error: 'Worker session is required.' })
-      let session = await getWorkerSession(token)
+      const includeHistory = body.include_history === true
+      let session = await getWorkerSession(token, includeHistory)
       if (!session) return respond(401, { error: 'Worker session expired. Please login again.' })
       if (session.auto_clock_out_at && Date.now() >= new Date(session.auto_clock_out_at).getTime()) {
         const { error: autoClockOutError } = await serviceClient.rpc('auto_clock_out_missed_workers')
@@ -445,7 +472,7 @@ Deno.serve(async (request: Request) => {
           console.error('Automatic clock-out processing failed:', autoClockOutError.code || 'unknown')
           return respond(503, { error: 'Unable to refresh attendance status. Please retry.' })
         }
-        session = await getWorkerSession(token)
+        session = await getWorkerSession(token, includeHistory)
         if (!session) return respond(401, { error: 'Worker session expired. Please login again.' })
       }
       return respond(200, session)

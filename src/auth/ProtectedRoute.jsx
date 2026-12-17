@@ -99,7 +99,7 @@ export function WorkerRoute({ children }) {
     if (!token || !isSupabaseConfigured) return undefined
 
     supabase.functions.invoke('worker-auth', {
-      body: { action: 'session' },
+      body: { action: 'session', include_history: location.pathname === '/staff/dashboard' },
       headers: { Authorization: `Bearer ${token}` },
     }).then(({ data, error }) => {
       if (error) throw error
@@ -126,7 +126,7 @@ export function WorkerRoute({ children }) {
           autoClockOutTimeout = window.setTimeout(async () => {
             try {
               const { data: refreshedData, error: refreshError } = await supabase.functions.invoke('worker-auth', {
-                body: { action: 'session' },
+                body: { action: 'session', include_history: location.pathname === '/staff/dashboard' },
                 headers: { Authorization: `Bearer ${token}` },
               })
               if (refreshError) throw refreshError
@@ -160,7 +160,7 @@ export function WorkerRoute({ children }) {
       if (expiryTimeout) window.clearTimeout(expiryTimeout)
       if (autoClockOutTimeout) window.clearTimeout(autoClockOutTimeout)
     }
-  }, [retry])
+  }, [retry, location.pathname])
 
   if (status === 'checking') return <LoadingPage label="Verifying worker session..." />
   if (status === 'signed_out') return <Navigate to="/staff/login" replace />

@@ -66,6 +66,8 @@ Workers authenticate through this server-side function. It verifies PIN hashes, 
 
 The function validates shop access, applies the horizontal 50-meter geofence to clock-in, stores compressed clock-in/clock-out selfies in the private bucket, and writes attendance using the service role. Browser clients cannot upload or delete selfie objects; owners can read only their own shop's photos through short-lived signed URLs. The shop owner can seed Sundays and Indian national holidays; state and local holidays can be added from the Holidays panel. Offline check-ins are queued per worker and synced after connectivity returns. Clock-out requires an online photo/location check and uses an atomic cutoff check so an upload that finishes after the automatic cutoff cannot create normal overtime.
 
+The worker portal provides Today, monthly calendar/attendance, money and payout history, and read-only profile/shift rules. Dashboard sessions request complete, paginated history through the authenticated `worker-auth` function; the function scopes every query to the worker identified by the revocable session, including salary payouts, and does not expose the service-role key or grant workers direct table access. Worker balances use the same cumulative ledger calculation as the owner workspace. Workers can download their own period PDF, but attendance edits/deletes and salary or rate changes remain owner-only.
+
 The operational migration schedules `delete_expired_selfies()` daily when `pg_cron` is available. The cleanup removes only Storage objects older than 45 days; attendance rows remain intact.
 
 ### Super Admin Provisioning
