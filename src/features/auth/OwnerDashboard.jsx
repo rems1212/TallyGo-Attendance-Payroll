@@ -5,10 +5,13 @@ import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import {
   calculateLateMinutes,
+  calculateAttendanceEarnings,
+  calculateWorkedMinutes,
   calculateNetSalary,
   calculateOvertimeMinutes,
   calculatePerDayRate,
   calculatePerMinuteRate,
+  formatDuration,
 } from '../../utils/payroll'
 import { getIndiaDate } from '../../utils/date'
 
@@ -80,6 +83,10 @@ function MetricCard({ label, value, icon }) {
   )
 }
 
+function AutoClockOutBadge() {
+  return <span className="mt-1 inline-flex max-w-full rounded-full bg-amber-100 px-2 py-1 text-[11px] font-bold leading-4 text-amber-900">Auto Clock-Out • Missed</span>
+}
+
 export default function OwnerDashboard() {
   const { ownerShop, logoutOwner, refreshAccount, session } = useAuth()
   const navigate = useNavigate()
@@ -87,6 +94,7 @@ export default function OwnerDashboard() {
   const [shop, setShop] = useState(ownerShop || {})
   const [selectedMonth, setSelectedMonth] = useState(() => getIndiaDate().slice(0, 7))
   const [attendanceDateFilter, setAttendanceDateFilter] = useState('')
+  const [attendanceTypeFilter, setAttendanceTypeFilter] = useState('all')
   const [year, month] = selectedMonth.split('-').map(Number)
   const currentDate = new Date(year, month - 1, 1)
   const monthLabel = currentDate.toLocaleString('en-IN', { month: 'long', year: 'numeric' })
@@ -145,17 +153,20 @@ export default function OwnerDashboard() {
     status: 'present',
     pieces: '0',
     overtimeMinutes: '0',
+    autoClockOut: false,
   })
 
   useEffect(() => {
     let active = true
-    async function load() {
+    async function load(showLoading = true) {
       if (!isSupabaseConfigured || !ownerShop?.id) {
         setLoading(false)
         return
       }
-      setLoading(true)
-      setError('')
+      if (showLoading) {
+        setLoading(true)
+        setError('')
+      }
       try {
         const [year, month] = selectedMonth.split('-').map(Number)
         const monthStart = `${selectedMonth}-01`
@@ -185,12 +196,14 @@ export default function OwnerDashboard() {
       } catch (caughtError) {
         if (active) setError(caughtError?.message || 'Unable to load the workspace.')
       } finally {
-        if (active) setLoading(false)
+        if (active && showLoading) setLoading(false)
       }
     }
     void load()
+    const refreshInterval = window.setInterval(() => { void load(false) }, 60000)
     return () => {
       active = false
+      window.clearInterval(refreshInterval)
     }
   }, [ownerShop?.id, selectedMonth])
 
@@ -367,6 +380,7 @@ export default function OwnerDashboard() {
       status: record.status || 'present',
       pieces: String(record.pieces_done || 0),
       overtimeMinutes: String(record.overtime_minutes || 0),
+      autoClockOut: Boolean(record.auto_clock_out),
     })
   }
 
@@ -388,7 +402,36 @@ export default function OwnerDashboard() {
       const checkOutTime = attendanceForm.checkOut
         ? indiaDateTimeToIso(attendanceForm.checkOut)
         : null
-      const overtimeMinutes = checkOutTime
+      const currentRecord = attendance.find((record) => record.id === attendanceForm.id)
+      const isAutoClockOut = Boolean(
+        attendanceForm.autoClockOut &&
+        currentRecord?.auto_clock_out &&
+        checkOutTime === currentRecord.check_out_time &&
+        attendanceForm.status === 'present',
+      )
+      const earnings = attendanceForm.status === 'present' && checkOutTime
+        ? calculateAttendanceEarnings({
+          monthlySalary: worker.monthly_salary,
+          salaryBasis: shop.salary_basis,
+          year,
+          month,
+          shiftHours: Number(shop.shift_hours || 8),
+          checkInTime,
+          checkOutTime,
+          attDate: attendanceForm.date,
+          shiftStart: shop.shift_start,
+          shiftEnd: shop.shift_end,
+        })
+        : {
+          workedMinutes: null,
+          earlyLeaveMinutes: 0,
+          earnedAmount: attendanceForm.status === 'present'
+            ? calculatePerDayRate(worker.monthly_salary, shop.salary_basis, year, month)
+            : 0,
+        }
+      const overtimeMinutes = isAutoClockOut
+        ? 0
+        : checkOutTime
         ? calculateOvertimeMinutes(
           checkOutTime,
           attendanceForm.date,
@@ -413,6 +456,10 @@ export default function OwnerDashboard() {
         pieces_done: Math.max(0, Number(attendanceForm.pieces || 0)),
         overtime_minutes: overtimeMinutes,
         overtime_amt: Math.round(overtimeAmount * 100) / 100,
+        worked_minutes: earnings.workedMinutes,
+        early_leave_minutes: earnings.earlyLeaveMinutes,
+        earned_amount: Math.round(earnings.earnedAmount * 100) / 100,
+        auto_clock_out: isAutoClockOut,
       }
       const result = attendanceForm.id
         ? await supabase.from('attendance').update(values).eq('id', attendanceForm.id).select('*').single()
@@ -422,7 +469,7 @@ export default function OwnerDashboard() {
         result.data,
         ...current.filter((record) => record.id !== result.data.id),
       ].sort((a, b) => b.att_date.localeCompare(a.att_date)))
-      setAttendanceForm({ id: null, workerId: '', date: getIndiaDate(), checkIn: '', checkOut: '', status: 'present', pieces: '0', overtimeMinutes: '0' })
+      setAttendanceForm({ id: null, workerId: '', date: getIndiaDate(), checkIn: '', checkOut: '', status: 'present', pieces: '0', overtimeMinutes: '0', autoClockOut: false })
       setNotice(`Attendance ${attendanceForm.id ? 'updated' : 'added'}.`)
     } catch (caughtError) {
       setError(caughtError?.message || 'Unable to save attendance.')
@@ -601,7 +648,8 @@ export default function OwnerDashboard() {
   const payrollRows = useMemo(() => {
     return workers.map((worker) => {
       const workerAttendance = attendance.filter((item) => item.worker_id === worker.id)
-      const presentDays = workerAttendance.filter((item) => item.status === 'present').length
+      const presentRecords = workerAttendance.filter((item) => item.status === 'present')
+      const presentDays = presentRecords.length
       const paidHolidays = holidays.filter((holiday) => (
         holiday.is_paid_holiday &&
         holiday.holiday_date <= getIndiaDate() &&
@@ -610,9 +658,14 @@ export default function OwnerDashboard() {
       const workerPieces = workerAttendance
         .reduce((sum, item) => sum + Number(item.pieces_done || 0), 0)
       const overtime = workerAttendance
-        .reduce((sum, item) => sum + Number(item.overtime_amt || 0), 0)
+        .reduce((sum, item) => sum + (item.auto_clock_out ? 0 : Number(item.overtime_amt || 0)), 0)
       const overtimeMinutes = workerAttendance
-        .reduce((sum, item) => sum + Number(item.overtime_minutes || 0), 0)
+        .reduce((sum, item) => sum + (item.auto_clock_out ? 0 : Number(item.overtime_minutes || 0)), 0)
+      const workedMinutes = presentRecords.reduce((sum, item) => (
+        sum + Number(item.worked_minutes ?? calculateWorkedMinutes(item.check_in_time, item.check_out_time))
+      ), 0)
+      const earlyLeaveMinutes = presentRecords.reduce((sum, item) => sum + Number(item.early_leave_minutes || 0), 0)
+      const autoClockOutCount = presentRecords.filter((item) => item.auto_clock_out).length
       const lateMinutes = workerAttendance.reduce((sum, item) => (
         sum + calculateLateMinutes(
           item.check_in_time,
@@ -625,16 +678,36 @@ export default function OwnerDashboard() {
         .filter((item) => item.worker_id === worker.id)
         .reduce((sum, item) => sum + Number(item.amount || 0), 0)
       const perDay = calculatePerDayRate(worker.monthly_salary, shop.salary_basis, year, month)
+      const presentEarnings = presentRecords.reduce((sum, item) => (
+        sum + Number(item.earned_amount ?? perDay)
+      ), 0)
       const net = calculateNetSalary({
-        payableDays: presentDays + paidHolidays,
+        payableDays: paidHolidays,
         perDayRate: perDay,
+        earnedAmount: presentEarnings,
         pieces: workerPieces,
         pieceRate: worker.piece_rate,
         overtimeAmount: overtime,
         totalAdvances,
       })
       const perMinute = calculatePerMinuteRate(worker.monthly_salary, shop.salary_basis, year, month, Number(shop.shift_hours || 8))
-      return { worker, presentDays, paidHolidays, workerPieces, overtime, overtimeMinutes, lateMinutes, totalAdvances, perDay, perMinute, net }
+      return {
+        worker,
+        presentDays,
+        paidHolidays,
+        presentEarnings,
+        workedMinutes,
+        earlyLeaveMinutes,
+        autoClockOutCount,
+        workerPieces,
+        overtime,
+        overtimeMinutes,
+        lateMinutes,
+        totalAdvances,
+        perDay,
+        perMinute,
+        net,
+      }
     })
   }, [workers, attendance, holidays, advances, shop.salary_basis, shop.shift_start, shop.shift_hours, shop.late_allowance_minutes, year, month])
 
@@ -647,9 +720,10 @@ export default function OwnerDashboard() {
     shop.shift_start,
     Number(shop.late_allowance_minutes ?? 30),
   ) > 0).length
-  const overtimeToday = todayAttendance.reduce((sum, item) => sum + Number(item.overtime_amt || 0), 0)
+  const overtimeToday = todayAttendance.reduce((sum, item) => sum + (item.auto_clock_out ? 0 : Number(item.overtime_amt || 0)), 0)
   const absentToday = Math.max(0, workers.filter((worker) => worker.is_active).length - presentToday)
-  const monthlyOvertime = attendance.reduce((sum, item) => sum + Number(item.overtime_amt || 0), 0)
+  const monthlyOvertime = attendance.reduce((sum, item) => sum + (item.auto_clock_out ? 0 : Number(item.overtime_amt || 0)), 0)
+  const autoClockOutsToday = todayAttendance.filter((item) => item.auto_clock_out).length
   const monthlyAdvances = advances.reduce((sum, item) => sum + Number(item.amount || 0), 0)
   const estimatedPayable = payrollRows.reduce((sum, row) => sum + row.net, 0)
   const workerDetail = selectedWorker
@@ -660,14 +734,15 @@ export default function OwnerDashboard() {
     const day = String(index + 1).padStart(2, '0')
     return `${selectedMonth}-${day}`
   })
-  const attendanceRows = attendanceDateFilter
-    ? attendance.filter((record) => record.att_date === attendanceDateFilter)
-    : attendance
+  const attendanceRows = attendance.filter((record) => (
+    (!attendanceDateFilter || record.att_date === attendanceDateFilter) &&
+    (attendanceTypeFilter === 'all' || (attendanceTypeFilter === 'auto' && record.auto_clock_out))
+  ))
 
   function downloadPayrollCsv() {
-    const header = ['Worker', 'Mobile', 'Present Days', 'Paid Holidays', 'Late Minutes', 'Per Day', 'Per Minute', 'Pieces', 'Overtime Minutes', 'Overtime Pay', 'Advances', 'Net Salary']
-    const rows = payrollRows.map(({ worker, presentDays, paidHolidays, lateMinutes, perDay, perMinute, workerPieces, overtimeMinutes, overtime, totalAdvances, net }) => [
-      worker.name, worker.mobile, presentDays, paidHolidays, lateMinutes, perDay.toFixed(2), perMinute.toFixed(4), workerPieces, overtimeMinutes, overtime.toFixed(2), totalAdvances.toFixed(2), net.toFixed(2),
+    const header = ['Worker', 'Mobile', 'Present Days', 'Paid Holidays', 'Late Duration', 'Worked Duration', 'Early Leave Duration', 'Early Leave Earnings', 'Auto Clock-Outs', 'Per Day', 'Per Minute', 'Pieces', 'Overtime Duration', 'Overtime Pay', 'Advances', 'Net Salary']
+    const rows = payrollRows.map(({ worker, presentDays, paidHolidays, lateMinutes, workedMinutes, earlyLeaveMinutes, presentEarnings, autoClockOutCount, perDay, perMinute, workerPieces, overtimeMinutes, overtime, totalAdvances, net }) => [
+      worker.name, worker.mobile, presentDays, paidHolidays, formatDuration(lateMinutes), formatDuration(workedMinutes), formatDuration(earlyLeaveMinutes), presentEarnings.toFixed(2), autoClockOutCount, perDay.toFixed(2), perMinute.toFixed(4), workerPieces, formatDuration(overtimeMinutes), overtime.toFixed(2), totalAdvances.toFixed(2), net.toFixed(2),
     ])
     const csv = [header, ...rows].map((row) => row.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\n')
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
@@ -684,9 +759,9 @@ export default function OwnerDashboard() {
     const advancesForDay = advances
       .filter((advance) => advance.worker_id === worker.id && advance.adv_date === record.att_date)
       .reduce((sum, advance) => sum + Number(advance.amount || 0), 0)
-    return (record.status === 'present' ? perDay : 0) +
+    return (record.status === 'present' ? Number(record.earned_amount ?? perDay) : 0) +
       Number(record.pieces_done || 0) * Number(worker.piece_rate || 0) +
-      Number(record.overtime_amt || 0) -
+      (record.auto_clock_out ? 0 : Number(record.overtime_amt || 0)) -
       advancesForDay
   }
 
@@ -781,6 +856,7 @@ export default function OwnerDashboard() {
                   <MetricCard label="Absent today" value={absentToday} icon="calendar" />
                   <MetricCard label="Late arrivals" value={lateToday} icon="clock" />
                   <MetricCard label="Overtime today" value={formatMoney(overtimeToday)} icon="clock" />
+                  <MetricCard label="Missed clock-outs today" value={autoClockOutsToday} icon="clock" />
                   <MetricCard label="Month overtime" value={formatMoney(monthlyOvertime)} icon="clock" />
                   <MetricCard label="Advances" value={formatMoney(monthlyAdvances)} icon="wallet" />
                   <MetricCard label="Est. payable" value={formatMoney(estimatedPayable)} icon="download" />
@@ -795,7 +871,7 @@ export default function OwnerDashboard() {
                       const worker = workers.find((item) => item.id === record.worker_id)
                       return <div key={record.id} className="flex items-center justify-between gap-3 py-3 text-sm">
                         <div><p className="font-semibold text-obsidian">{worker?.name || 'Worker'}</p><p className="text-xs text-slate-500">{record.att_date} · In {formatTime(record.check_in_time)}{record.check_out_time ? ` · Out ${formatTime(record.check_out_time)}` : ''}</p></div>
-                        <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold capitalize text-emerald-700">{record.status}</span>
+                        <span className="flex flex-col items-end gap-1"><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold capitalize text-emerald-700">{record.status}</span>{record.auto_clock_out && <AutoClockOutBadge />}</span>
                       </div>
                     }) : <p className="py-4 text-sm text-slate-500">No attendance for this month yet.</p>}
                   </div>
@@ -899,8 +975,12 @@ export default function OwnerDashboard() {
                       <MetricCard label="Piece rate" value={formatMoney(selectedWorker.piece_rate)} />
                       <MetricCard label="Present days" value={workerDetail.presentDays} />
                       <MetricCard label="Paid holidays" value={workerDetail.paidHolidays} />
-                      <MetricCard label="Late minutes" value={workerDetail.lateMinutes} />
-                      <MetricCard label="Overtime" value={`${workerDetail.overtimeMinutes} min · ${formatMoney(workerDetail.overtime)}`} />
+                      <MetricCard label="Earned for attendance" value={formatMoney(workerDetail.presentEarnings)} />
+                      <MetricCard label="Worked duration" value={formatDuration(workerDetail.workedMinutes)} />
+                      <MetricCard label="Early-leave duration" value={formatDuration(workerDetail.earlyLeaveMinutes)} />
+                      <MetricCard label="Missed clock-outs" value={workerDetail.autoClockOutCount} />
+                      <MetricCard label="Late duration" value={formatDuration(workerDetail.lateMinutes)} />
+                      <MetricCard label="Overtime" value={`${formatDuration(workerDetail.overtimeMinutes)} · ${formatMoney(workerDetail.overtime)}`} />
                       <MetricCard label="Advances" value={formatMoney(workerDetail.totalAdvances)} />
                       <MetricCard label="Net payable" value={formatMoney(workerDetail.net)} />
                     </div>
@@ -914,13 +994,15 @@ export default function OwnerDashboard() {
                           const holiday = holidays.find((item) => item.holiday_date === date && item.is_paid_holiday)
                           const late = record && calculateLateMinutes(record.check_in_time, date, shop.shift_start, Number(shop.late_allowance_minutes ?? 30)) > 0
                           const overtime = Number(record?.overtime_minutes || 0) > 0
-                          const code = record?.status === 'present'
+                          const code = record?.auto_clock_out
+                            ? 'M'
+                            : record?.status === 'present'
                             ? `${late ? 'L' : 'P'}${overtime ? 'O' : ''}`
                             : record?.status === 'holiday' || (!record && holiday)
                               ? 'H'
                               : record || date <= today ? 'A' : ''
-                          const tone = code.includes('P') || code.includes('L') ? 'bg-emerald-50 text-emerald-700' : code === 'H' ? 'bg-blue-50 text-blue-700' : code === 'A' ? 'bg-red-50 text-red-600' : 'text-slate-300'
-                          return <span key={date} title={`${date}${code ? ` · ${code}` : ''}`} className={`grid aspect-square place-items-center rounded-control ${tone}`}>{date.slice(-2)}<small className="font-bold">{code}</small></span>
+                          const tone = code.includes('P') || code.includes('L') ? 'bg-emerald-50 text-emerald-700' : code === 'H' ? 'bg-blue-50 text-blue-700' : code === 'A' ? 'bg-red-50 text-red-600' : code === 'M' ? 'bg-amber-100 text-amber-900' : 'text-slate-300'
+                          return <span key={date} title={`${date}${code ? ` · ${code === 'M' ? 'Auto clock-out missed' : code}` : ''}`} className={`grid aspect-square place-items-center rounded-control ${tone}`}>{date.slice(-2)}<small className="font-bold">{code}</small></span>
                         })}
                       </div>
                     </div>
@@ -932,11 +1014,19 @@ export default function OwnerDashboard() {
 
             {tab === 'attendance' && (
               <div className="space-y-5">
-                <label className="field-label block max-w-xs">Filter by date
-                  <input className="field-input" type="date" value={attendanceDateFilter} onChange={(event) => { setAttendanceDateFilter(event.target.value); if (event.target.value) setSelectedMonth(event.target.value.slice(0, 7)) }} />
-                </label>
+                <div className="flex flex-wrap gap-3">
+                  <label className="field-label block w-full max-w-xs">Filter by date
+                    <input className="field-input" type="date" value={attendanceDateFilter} onChange={(event) => { setAttendanceDateFilter(event.target.value); if (event.target.value) setSelectedMonth(event.target.value.slice(0, 7)) }} />
+                  </label>
+                  <label className="field-label block w-full max-w-xs">Clock-out type
+                    <select className="field-input" value={attendanceTypeFilter} onChange={(event) => setAttendanceTypeFilter(event.target.value)}>
+                      <option value="all">All attendance</option>
+                      <option value="auto">Auto Clock-Out • Missed</option>
+                    </select>
+                  </label>
+                </div>
                 <form className="rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveAttendance}>
-                  <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-heading text-lg font-bold text-obsidian">{attendanceForm.id ? 'Edit attendance' : 'Manual attendance'}</h2><p className="mt-1 text-sm text-slate-500">Add or correct a worker record. Clock times are optional for absent/holiday records.</p></div>{attendanceForm.id && <button type="button" className="text-sm font-semibold text-slate-500" onClick={() => setAttendanceForm({ id: null, workerId: '', date: getIndiaDate(), checkIn: '', checkOut: '', status: 'present', pieces: '0', overtimeMinutes: '0' })}>Cancel edit</button>}</div>
+                  <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-heading text-lg font-bold text-obsidian">{attendanceForm.id ? 'Edit attendance' : 'Manual attendance'}</h2><p className="mt-1 text-sm text-slate-500">Add or correct a worker record. Clock times are optional for absent/holiday records.</p></div>{attendanceForm.id && <button type="button" className="text-sm font-semibold text-slate-500" onClick={() => setAttendanceForm({ id: null, workerId: '', date: getIndiaDate(), checkIn: '', checkOut: '', status: 'present', pieces: '0', overtimeMinutes: '0', autoClockOut: false })}>Cancel edit</button>}</div>
                   <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     <label className="field-label">Worker<select className="field-input" value={attendanceForm.workerId} onChange={(event) => setAttendanceForm({ ...attendanceForm, workerId: event.target.value })} required><option value="">Select worker</option>{workers.map((worker) => <option value={worker.id} key={worker.id}>{worker.name}</option>)}</select></label>
                     <label className="field-label">Date<input className="field-input" type="date" value={attendanceForm.date} onChange={(event) => setAttendanceForm({ ...attendanceForm, date: event.target.value })} required /></label>
@@ -961,7 +1051,7 @@ export default function OwnerDashboard() {
                           {item.selfie_path && selfieUrls[item.selfie_path] ? <img src={selfieUrls[item.selfie_path]} alt={`${worker?.name || 'Worker'} clock-in`} title="Clock-in photo" className="h-14 w-14 rounded-control object-cover" /> : <span className="grid h-14 w-14 place-items-center rounded-control bg-slate-100 text-xs text-slate-500">No photo</span>}
                           {item.selfie_out_path && selfieUrls[item.selfie_out_path] && <img src={selfieUrls[item.selfie_out_path]} alt={`${worker?.name || 'Worker'} clock-out`} title="Clock-out photo" className="h-14 w-14 rounded-control object-cover" />}
                         </div>
-                        <div className="min-w-0 flex-1"><div className="flex justify-between gap-2"><p className="truncate font-bold text-obsidian">{worker?.name || 'Worker'}</p><span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold capitalize text-emerald-700">{item.status}</span></div><p className="mt-1 text-xs text-slate-500">{item.att_date} · In {formatTime(item.check_in_time)} · Out {formatTime(item.check_out_time)}</p><p className="mt-1 text-xs text-slate-600">Late {lateMinutes} min · OT {Number(item.overtime_minutes || 0)} min ({formatMoney(item.overtime_amt)}) · Pieces {item.pieces_done || 0}</p><p className="mt-1 text-xs font-bold text-obsidian">Net amount {formatMoney(dailyNet)}</p></div>
+                        <div className="min-w-0 flex-1"><div className="flex justify-between gap-2"><p className="truncate font-bold text-obsidian">{worker?.name || 'Worker'}</p><span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold capitalize text-emerald-700">{item.status}</span></div><p className="mt-1 text-xs text-slate-500">{item.att_date} · In {formatTime(item.check_in_time)} · Out {formatTime(item.check_out_time)}</p>{item.auto_clock_out && <AutoClockOutBadge />}<p className="mt-1 text-xs text-slate-600">Worked {formatDuration(item.worked_minutes ?? calculateWorkedMinutes(item.check_in_time, item.check_out_time))} · Late {formatDuration(lateMinutes)} · OT {formatDuration(item.auto_clock_out ? 0 : item.overtime_minutes)} ({formatMoney(item.auto_clock_out ? 0 : item.overtime_amt)})</p>{item.early_leave_minutes > 0 && <p className="mt-1 text-xs text-amber-700">Early leave {formatDuration(item.early_leave_minutes)} · Earned {formatMoney(item.earned_amount)}</p>}<p className="mt-1 text-xs font-bold text-obsidian">Net amount {formatMoney(dailyNet)} · Pieces {item.pieces_done || 0}</p></div>
                       </div>
                       <div className="mt-3 flex justify-end gap-4 text-sm"><button type="button" className="font-semibold text-cobalt" onClick={() => editAttendance(item)}>Edit</button><button type="button" className="font-semibold text-red-600" onClick={() => deleteAttendance(item)}>Delete</button></div>
                     </article>
@@ -981,7 +1071,7 @@ export default function OwnerDashboard() {
                           <td className="p-3"><div className="flex gap-1">{item.selfie_path && selfieUrls[item.selfie_path] && <img src={selfieUrls[item.selfie_path]} alt={`${worker?.name || 'Worker'} clock-in`} title="Clock-in photo" className="h-10 w-10 rounded-control object-cover" />}{item.selfie_out_path && selfieUrls[item.selfie_out_path] && <img src={selfieUrls[item.selfie_out_path]} alt={`${worker?.name || 'Worker'} clock-out`} title="Clock-out photo" className="h-10 w-10 rounded-control object-cover" />}{!item.selfie_path && <span className="text-xs text-slate-400">—</span>}</div></td>
                           <td className="p-4"><p className="font-semibold">{worker?.name || 'Worker'}</p><p className="text-xs text-slate-500">{item.att_date}</p></td>
                           <td className="p-4 tabular-nums">{formatTime(item.check_in_time)} / {formatTime(item.check_out_time)}</td>
-                          <td className="p-4 capitalize">{item.status}<p className="text-xs text-slate-500">{formatMoney(dailyNet)} net</p></td><td className="p-4">{lateMinutes} min</td><td className="p-4">{Number(item.overtime_minutes || 0)} min · {formatMoney(item.overtime_amt)}</td>
+                          <td className="p-4 capitalize">{item.status}{item.auto_clock_out && <AutoClockOutBadge />}<p className="text-xs text-slate-500">{formatMoney(dailyNet)} net</p><p className="text-xs text-slate-500">Worked {formatDuration(item.worked_minutes ?? calculateWorkedMinutes(item.check_in_time, item.check_out_time))}</p>{item.early_leave_minutes > 0 && <p className="text-xs text-amber-700">Early {formatDuration(item.early_leave_minutes)} · {formatMoney(item.earned_amount)}</p>}</td><td className="p-4">{formatDuration(lateMinutes)}</td><td className="p-4">{formatDuration(item.auto_clock_out ? 0 : item.overtime_minutes)} · {formatMoney(item.auto_clock_out ? 0 : item.overtime_amt)}</td>
                           <td className="p-4"><div className="flex gap-3"><button type="button" className="font-semibold text-cobalt" onClick={() => editAttendance(item)}>Edit</button><button type="button" className="font-semibold text-red-600" onClick={() => deleteAttendance(item)}>Delete</button></div></td>
                         </tr>
                       })}</tbody>
@@ -1087,10 +1177,10 @@ export default function OwnerDashboard() {
                 </div>
                 <div className="mt-5 overflow-x-auto">
                   <table className="w-full text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-4">Worker</th><th className="p-4">Present</th><th className="p-4">Holidays</th><th className="p-4">Late min</th><th className="p-4">Pieces</th><th className="p-4">OT min / pay</th><th className="p-4">₹ / min</th><th className="p-4">Advances</th><th className="p-4">Net</th><th className="p-4">Share</th></tr></thead>
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-4">Worker</th><th className="p-4">Present</th><th className="p-4">Holidays</th><th className="p-4">Late</th><th className="p-4">Worked</th><th className="p-4">Early leave</th><th className="p-4">Earnings</th><th className="p-4">Pieces</th><th className="p-4">OT / pay</th><th className="p-4">₹ / min</th><th className="p-4">Advances</th><th className="p-4">Net</th><th className="p-4">Share</th></tr></thead>
                     <tbody>{payrollRows.map((row) => (
                       <tr className="border-t border-slate-100" key={row.worker.id}>
-                        <td className="p-4 font-semibold">{row.worker.name}</td><td className="p-4">{row.presentDays}</td><td className="p-4">{row.paidHolidays}</td><td className="p-4">{row.lateMinutes}</td><td className="p-4">{row.workerPieces}</td><td className="p-4">{row.overtimeMinutes} min · {formatMoney(row.overtime)}</td><td className="p-4">{formatMoney(row.perMinute)}</td><td className="p-4">{formatMoney(row.totalAdvances)}</td><td className="p-4 font-bold">{formatMoney(row.net)}</td>
+                        <td className="p-4 font-semibold">{row.worker.name}</td><td className="p-4">{row.presentDays}</td><td className="p-4">{row.paidHolidays}</td><td className="p-4">{formatDuration(row.lateMinutes)}</td><td className="p-4">{formatDuration(row.workedMinutes)}</td><td className="p-4">{formatDuration(row.earlyLeaveMinutes)}</td><td className="p-4">{formatMoney(row.presentEarnings)}{row.autoClockOutCount > 0 && <p className="text-xs text-amber-800">{row.autoClockOutCount} missed out</p>}</td><td className="p-4">{row.workerPieces}</td><td className="p-4">{formatDuration(row.overtimeMinutes)} · {formatMoney(row.overtime)}</td><td className="p-4">{formatMoney(row.perMinute)}</td><td className="p-4">{formatMoney(row.totalAdvances)}</td><td className="p-4 font-bold">{formatMoney(row.net)}</td>
                         <td className="p-4"><a className="font-semibold text-emerald-700" target="_blank" rel="noreferrer" href={`https://wa.me/91${row.worker.mobile}?text=${encodeURIComponent(`TallyGo salary slip: ${formatMoney(row.net)} for ${monthLabel}`)}`}>WhatsApp</a></td>
                       </tr>
                     ))}</tbody>

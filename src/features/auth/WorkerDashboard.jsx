@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { syncOfflineAttendance } from '../../utils/syncOfflineQueue'
+import { calculateWorkedMinutes, formatDuration } from '../../utils/payroll'
 
 export default function WorkerDashboard({
   worker,
@@ -17,10 +18,27 @@ export default function WorkerDashboard({
   const paidHolidayCount = holiday_records.filter((item) => item.is_paid_holiday).length
   const totalPieces = attendance_records.reduce((sum, item) => sum + Number(item.pieces_done || 0), 0)
   const pieceEarnings = totalPieces * Number(worker.piece_rate || 0)
-  const overtimeMinutes = attendance_records.reduce((sum, item) => sum + Number(item.overtime_minutes || 0), 0)
+  const overtimeMinutes = attendance_records.reduce((sum, item) => (
+    sum + (item.auto_clock_out ? 0 : Number(item.overtime_minutes || 0))
+  ), 0)
+  const workedMinutes = attendance_records.reduce((sum, item) => (
+    sum + Number(item.worked_minutes ?? calculateWorkedMinutes(item.check_in_time, item.check_out_time))
+  ), 0)
+  const earlyLeaveMinutes = attendance_records.reduce((sum, item) => sum + Number(item.early_leave_minutes || 0), 0)
+  const autoClockOutCount = attendance_records.filter((item) => item.auto_clock_out).length
+  const earlyLeaveEarnings = attendance_records
+    .filter((item) => (
+      item.status === 'present' &&
+      item.earned_amount != null &&
+      Number(item.earned_amount) < Math.round(Number(worker.per_day_rate || 0) * 100) / 100
+    ))
+    .reduce((sum, item) => sum + Number(item.earned_amount || 0), 0)
   const overtime = attendance_records.reduce((sum, item) => sum + Number(item.overtime_amt || 0), 0)
   const advances = advance_records.reduce((sum, item) => sum + Number(item.amount || 0), 0)
-  const earnedPay = (presentCount + paidHolidayCount) * Number(worker.per_day_rate || 0) + pieceEarnings + overtime
+  const presentEarnings = attendance_records
+    .filter((item) => item.status === 'present')
+    .reduce((sum, item) => sum + Number(item.earned_amount ?? worker.per_day_rate ?? 0), 0)
+  const earnedPay = presentEarnings + paidHolidayCount * Number(worker.per_day_rate || 0) + pieceEarnings + overtime
   const netBalance = earnedPay - advances
 
   useEffect(() => {
@@ -102,6 +120,13 @@ export default function WorkerDashboard({
                   In {formatTime(today_attendance.check_in_time)}
                   {today_attendance.check_out_time && ` · Out ${formatTime(today_attendance.check_out_time)}`}
                 </p>
+                {today_attendance.check_out_time && (
+                  <p className="mt-1 text-xs font-medium text-slate-700">
+                    Worked {formatDuration(today_attendance.worked_minutes ?? calculateWorkedMinutes(today_attendance.check_in_time, today_attendance.check_out_time))}
+                    {today_attendance.early_leave_minutes > 0 && ` · Earned ${formatMoney(today_attendance.earned_amount)}`}
+                  </p>
+                )}
+                {today_attendance.auto_clock_out && <AutoClockOutBadge />}
               </div>
               {!today_attendance.check_out_time && (
                 <button type="button" className="btn-primary min-h-11 px-4" onClick={() => navigate('/staff/camera')}>
@@ -114,7 +139,11 @@ export default function WorkerDashboard({
             <Metric label="Present days" value={presentCount} />
             <Metric label="Paid holidays" value={paidHolidayCount} />
             <Metric label="Pieces" value={totalPieces} />
-            <Metric label="Overtime minutes" value={overtimeMinutes} />
+            <Metric label="Worked duration" value={formatDuration(workedMinutes)} />
+            <Metric label="Early-leave duration" value={formatDuration(earlyLeaveMinutes)} />
+            <Metric label="Early-leave earnings" value={formatMoney(earlyLeaveEarnings)} />
+            <Metric label="Missed clock-outs" value={autoClockOutCount} />
+            <Metric label="Overtime duration" value={formatDuration(overtimeMinutes)} />
             <Metric label="Overtime pay" value={formatMoney(overtime)} />
             <Metric label="Earned pay" value={formatMoney(earnedPay)} />
             <Metric label="Advances" value={formatMoney(advances)} />
@@ -125,7 +154,8 @@ export default function WorkerDashboard({
               title="Attendance history"
               items={attendance_records.map((item) => ({
                 label: item.att_date,
-                value: item.status,
+                value: `${item.status} · ${formatDuration(item.worked_minutes ?? calculateWorkedMinutes(item.check_in_time, item.check_out_time))} · ${formatMoney(item.earned_amount ?? (item.status === 'present' ? worker.per_day_rate : 0))}`,
+                autoClockOut: item.auto_clock_out,
               }))}
             />
             <HistoryList
@@ -146,7 +176,7 @@ function formatMoney(value) {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(Number(value || 0))
 }
 
@@ -165,6 +195,10 @@ function Metric({ label, value }) {
   )
 }
 
+function AutoClockOutBadge() {
+  return <span className="mt-2 inline-flex max-w-full rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold leading-4 text-amber-900">Auto Clock-Out • Missed</span>
+}
+
 function HistoryList({ title, items }) {
   return (
     <div>
@@ -175,7 +209,10 @@ function HistoryList({ title, items }) {
         ) : items.slice(0, 12).map((item, index) => (
           <div className="flex items-center justify-between gap-3 px-3 py-2 text-sm" key={`${item.label}-${index}`}>
             <span className="text-slate-600">{item.label}</span>
-            <span className="font-semibold text-obsidian">{item.value}</span>
+            <span className="flex flex-col items-end gap-1 text-right">
+              <span className="font-semibold text-obsidian">{item.value}</span>
+              {item.autoClockOut && <AutoClockOutBadge />}
+            </span>
           </div>
         ))}
       </div>

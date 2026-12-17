@@ -93,6 +93,7 @@ export function WorkerRoute({ children }) {
   useEffect(() => {
     let active = true
     let expiryTimeout
+    let autoClockOutTimeout
     const token = sessionStorage.getItem('tallygo_worker_token')
 
     if (!token || !isSupabaseConfigured) return undefined
@@ -118,6 +119,30 @@ export function WorkerRoute({ children }) {
         setWorker(null)
         setStatus('signed_out')
       }, expiresAt - Date.now())
+
+      if (data.auto_clock_out_at && data.today_attendance && !data.today_attendance.check_out_time) {
+        const autoClockOutAt = new Date(data.auto_clock_out_at).getTime()
+        if (Number.isFinite(autoClockOutAt)) {
+          autoClockOutTimeout = window.setTimeout(async () => {
+            try {
+              const { data: refreshedData, error: refreshError } = await supabase.functions.invoke('worker-auth', {
+                body: { action: 'session' },
+                headers: { Authorization: `Bearer ${token}` },
+              })
+              if (refreshError) throw refreshError
+              if (!active || !refreshedData?.worker) return
+              setWorker(refreshedData.worker)
+              setWorkerData(refreshedData)
+            } catch (refreshError) {
+              if (active) {
+                console.error('Unable to refresh worker attendance after the shift cutoff:', refreshError?.message || 'Unknown error')
+                setMessage(refreshError?.message || 'Unable to refresh attendance after shift cutoff.')
+                setStatus('error')
+              }
+            }
+          }, Math.min(Math.max(autoClockOutAt - Date.now() + 1500, 1000), expiresAt - Date.now()))
+        }
+      }
     }).catch((error) => {
       if (!active) return
       const responseStatus = error?.context?.status
@@ -133,6 +158,7 @@ export function WorkerRoute({ children }) {
     return () => {
       active = false
       if (expiryTimeout) window.clearTimeout(expiryTimeout)
+      if (autoClockOutTimeout) window.clearTimeout(autoClockOutTimeout)
     }
   }, [retry])
 

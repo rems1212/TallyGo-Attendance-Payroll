@@ -4,6 +4,7 @@ import Icon from '../../components/ui/Icon'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import { enqueueOffline, makeOfflineAttendanceId } from '../../utils/offlineQueue'
 import { getIndiaDate } from '../../utils/date'
+import { formatDuration } from '../../utils/payroll'
 import { syncOfflineAttendance } from '../../utils/syncOfflineQueue'
 
 function compressSelfie(video) {
@@ -134,9 +135,9 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
         if (!data?.clocked_out) throw new Error('Clock-out could not be confirmed.')
         onAttendanceUpdate(data.today_attendance)
         setClockOutDone(true)
-        setNotice(data.overtime_minutes
-          ? `Clock-out saved · ${data.overtime_minutes} overtime minutes · ₹${Number(data.overtime_amt).toFixed(2)}`
-          : `Clock-out saved. Overtime starts only after the ${data.overtime_grace_minutes} minute grace period.`)
+        setNotice(data.auto_clock_out
+          ? `Auto Clock-Out • Missed · Worked ${formatDuration(data.worked_minutes)} · Earned ₹${Number(data.earned_amount || 0).toFixed(2)}`
+          : `Clock-out saved · Worked ${formatDuration(data.worked_minutes)} · Earned ₹${Number(data.earned_amount || 0).toFixed(2)} · OT ${formatDuration(data.overtime_minutes)} (${Number(data.overtime_amt || 0).toFixed(2)})`)
         return
       }
 
@@ -229,6 +230,7 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
         <div className="mb-5">
           <p className="text-xs font-semibold text-slate-500">{isClockOut ? 'Clock out at' : 'Clock in at'}</p>
           <h1 className="mt-1 font-heading text-xl font-bold text-obsidian">{worker.shop_name}</h1>
+          {isClockOut && <p className="mt-1 text-xs text-slate-500">Clock-out location is recorded for the attendance log; no distance limit applies.</p>}
         </div>
         <video ref={videoRef} muted playsInline className="aspect-[4/3] w-full rounded-control bg-obsidian object-cover" />
         {error && (
@@ -242,7 +244,7 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
           </p>
         )}
         <div className="mt-5 grid gap-3">
-          <button type="button" className="btn-primary w-full" onClick={captureAttendance} disabled={submitting || !cameraReady}>
+          <button type="button" className="btn-primary w-full" onClick={captureAttendance} disabled={submitting || !cameraReady || (isClockOut && clockOutDone)}>
             <Icon name="camera" />
             {submitting ? 'Saving attendance...' : isClockOut ? 'Capture Clock-Out' : 'Capture Clock-In'}
           </button>
