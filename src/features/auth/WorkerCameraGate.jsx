@@ -47,12 +47,14 @@ async function getPosition() {
   })
 }
 
-export default function WorkerCameraGate({ worker }) {
+export default function WorkerCameraGate({ worker, todayAttendance, onAttendanceUpdate }) {
   const navigate = useNavigate()
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const [cameraReady, setCameraReady] = useState(false)
-  const [attendanceDone, setAttendanceDone] = useState(false)
+  const [attendanceDone, setAttendanceDone] = useState(Boolean(todayAttendance))
+  const [clockOutDone, setClockOutDone] = useState(Boolean(todayAttendance?.check_out_time))
+  const [isClockOut] = useState(() => Boolean(todayAttendance && !todayAttendance.check_out_time))
   const [error, setError] = useState(() => (
     navigator.mediaDevices?.getUserMedia
       ? ''
@@ -121,6 +123,23 @@ export default function WorkerCameraGate({ worker }) {
       const latitude = position.coords.latitude
       const longitude = position.coords.longitude
       const today = getIndiaDate()
+      if (isClockOut) {
+        if (!navigator.onLine) throw new Error('Clock-out needs an internet connection so overtime can be verified accurately.')
+        const token = sessionStorage.getItem('tallygo_worker_token')
+        const { data, error: invokeError } = await supabase.functions.invoke('worker-auth', {
+          body: { action: 'clock_out', latitude, longitude, selfie },
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (invokeError) throw invokeError
+        if (!data?.clocked_out) throw new Error('Clock-out could not be confirmed.')
+        onAttendanceUpdate(data.today_attendance)
+        setClockOutDone(true)
+        setNotice(data.overtime_minutes
+          ? `Clock-out saved · ${data.overtime_minutes} overtime minutes · ₹${Number(data.overtime_amt).toFixed(2)}`
+          : `Clock-out saved. Overtime starts only after the ${data.overtime_grace_minutes} minute grace period.`)
+        return
+      }
+
       const queueItem = {
         id: makeOfflineAttendanceId(worker.worker_id, today),
         worker_id: worker.worker_id,
@@ -134,6 +153,14 @@ export default function WorkerCameraGate({ worker }) {
 
       if (!navigator.onLine) {
         enqueueOffline(queueItem)
+        onAttendanceUpdate({
+          id: queueItem.id,
+          att_date: today,
+          check_in_time: new Date().toISOString(),
+          check_out_time: null,
+          selfie_path: null,
+          status: 'present',
+        })
         setNotice('You are offline. Attendance is queued and will sync automatically.')
         setAttendanceDone(true)
         return
@@ -154,6 +181,7 @@ export default function WorkerCameraGate({ worker }) {
       })
       if (invokeError) throw invokeError
       if (!data?.attendance_done) throw new Error('Attendance could not be confirmed.')
+      if (data.today_attendance) onAttendanceUpdate(data.today_attendance)
       setAttendanceDone(true)
       setNotice('Attendance done')
     } catch (caughtError) {
@@ -199,7 +227,7 @@ export default function WorkerCameraGate({ worker }) {
     <main className="min-h-screen bg-canvas p-4 sm:p-8">
       <section className="mx-auto max-w-xl rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-6">
         <div className="mb-5">
-          <p className="text-xs font-semibold text-slate-500">Attendance at</p>
+          <p className="text-xs font-semibold text-slate-500">{isClockOut ? 'Clock out at' : 'Clock in at'}</p>
           <h1 className="mt-1 font-heading text-xl font-bold text-obsidian">{worker.shop_name}</h1>
         </div>
         <video ref={videoRef} muted playsInline className="aspect-[4/3] w-full rounded-control bg-obsidian object-cover" />
@@ -216,13 +244,13 @@ export default function WorkerCameraGate({ worker }) {
         <div className="mt-5 grid gap-3">
           <button type="button" className="btn-primary w-full" onClick={captureAttendance} disabled={submitting || !cameraReady}>
             <Icon name="camera" />
-            {submitting ? 'Checking attendance...' : 'Capture Now'}
+            {submitting ? 'Saving attendance...' : isClockOut ? 'Capture Clock-Out' : 'Capture Clock-In'}
           </button>
           <button
             type="button"
             className="btn-secondary w-full"
             onClick={() => navigate('/staff/dashboard', { replace: true })}
-            disabled={!attendanceDone}
+            disabled={!attendanceDone || (isClockOut && !clockOutDone)}
           >
             Go to Dashboard
           </button>
