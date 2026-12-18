@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
 import { isSupabaseConfigured, supabase, supabaseConfigError } from '../../lib/supabase'
+import { LAST_ROLE_KEY, WORKER_ACTIVITY_KEY } from '../../utils/sessionTimeout'
 
 async function getWorkerAuthError(error) {
   const response = error?.context
@@ -49,6 +50,8 @@ export default function WorkerAuth() {
       if (!data?.token) throw new Error('Worker login returned an invalid session.')
 
       sessionStorage.setItem('tallygo_worker_token', data.token)
+      sessionStorage.setItem(WORKER_ACTIVITY_KEY, String(Date.now()))
+      localStorage.setItem(LAST_ROLE_KEY, 'staff')
       if (data.worker?.shop_name) {
         localStorage.setItem('tallygo_shop_name', data.worker.shop_name)
         setShopName(data.worker.shop_name)

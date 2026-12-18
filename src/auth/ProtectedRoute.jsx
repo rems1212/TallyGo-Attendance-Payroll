@@ -1,13 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from './useAuth'
+import { useIdleTimeout } from './useIdleTimeout'
 import { isSupabaseConfigured, supabase, supabaseConfigError } from '../lib/supabase'
+import { WORKER_ACTIVITY_KEY } from '../utils/sessionTimeout'
+import LoadingScreen from '../components/ui/LoadingScreen'
 
 function LoadingPage({ label }) {
+  const isWorkspace = label === 'Loading workspace...'
+  const isAdministrator = label === 'Verifying administrator...'
+
   return (
-    <main className="flex min-h-screen items-center justify-center bg-canvas text-sm text-slate-600">
-      {label}
-    </main>
+    <LoadingScreen
+      title={isWorkspace ? 'Preparing your workspace' : isAdministrator ? 'Verifying secure access' : 'Checking your session'}
+      description={isWorkspace
+        ? 'Loading your attendance, payroll and team data.'
+        : isAdministrator
+          ? 'Securely verifying your administrator access.'
+          : 'Checking your account and attendance details.'}
+    />
   )
 }
 
@@ -89,6 +100,20 @@ export function WorkerRoute({ children }) {
     sessionStorage.getItem('tallygo_worker_token') && !isSupabaseConfigured ? supabaseConfigError : ''
   ))
   const [retry, setRetry] = useState(0)
+  const expireWorkerSession = useCallback(() => {
+    sessionStorage.removeItem('tallygo_worker_token')
+    sessionStorage.removeItem(WORKER_ACTIVITY_KEY)
+    setWorker(null)
+    setWorkerData(null)
+    setStatus('signed_out')
+  }, [])
+
+  useIdleTimeout({
+    active: Boolean(sessionStorage.getItem('tallygo_worker_token')),
+    key: WORKER_ACTIVITY_KEY,
+    storageType: 'session',
+    onExpire: expireWorkerSession,
+  })
 
   useEffect(() => {
     let active = true

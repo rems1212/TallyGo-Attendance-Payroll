@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import { AuthContext } from './AuthContextDefinition'
+import { useIdleTimeout } from './useIdleTimeout'
+import { getOwnerActivityKey, LAST_ROLE_KEY } from '../utils/sessionTimeout'
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
@@ -42,7 +44,10 @@ export function AuthProvider({ children }) {
       if (adminError) throw adminError
 
       if (isAdmin) {
-        if (canUpdate()) setAccountType('super_admin')
+        if (canUpdate()) {
+          localStorage.setItem(LAST_ROLE_KEY, 'super_admin')
+          setAccountType('super_admin')
+        }
         return { role: 'super_admin', shop: null }
       }
 
@@ -53,6 +58,7 @@ export function AuthProvider({ children }) {
       if (!shop) throw new Error('No owner workspace is linked to this account.')
 
       if (canUpdate()) {
+        localStorage.setItem(LAST_ROLE_KEY, 'owner')
         setAccountType('owner')
         setOwnerShop(shop)
       }
@@ -69,6 +75,24 @@ export function AuthProvider({ children }) {
     }
   }, [])
 
+  const expireIdleSession = useCallback(async () => {
+    try {
+      const { error } = await supabase.auth.signOut({ scope: 'local' })
+      if (error) console.error('Unable to clear the inactive owner session:', error.message)
+    } catch (error) {
+      console.error('Unable to clear the inactive owner session:', error?.message || 'Unknown error')
+    } finally {
+      await hydrateSession(null)
+    }
+  }, [hydrateSession])
+
+  useIdleTimeout({
+    active: Boolean(session?.user?.id),
+    key: session?.user?.id ? getOwnerActivityKey(session.user.id) : '',
+    storageType: 'local',
+    onExpire: expireIdleSession,
+  })
+
   useEffect(() => {
     mounted.current = true
     if (!isSupabaseConfigured) {
@@ -77,7 +101,10 @@ export function AuthProvider({ children }) {
       }
     }
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'SIGNED_IN' && nextSession?.user?.id) {
+        localStorage.setItem(getOwnerActivityKey(nextSession.user.id), String(Date.now()))
+      }
       void hydrateSession(nextSession).catch((error) => {
         console.error('Unable to hydrate the Supabase session:', error?.message || 'Unknown error')
       })
