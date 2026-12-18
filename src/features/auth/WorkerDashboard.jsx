@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Icon from '../../components/ui/Icon'
 import AmountRangeFilter from '../../components/ui/AmountRangeFilter'
 import ListPagination from '../../components/ui/ListPagination'
+import SelectField from '../../components/ui/SelectField'
+import { DatePicker as ProfessionalDatePicker, MonthPicker as ProfessionalMonthPicker } from '../../components/ui/ProfessionalCalendar'
 import { supabase } from '../../lib/supabase'
 import { getIndiaDate } from '../../utils/date'
 import {
@@ -32,9 +34,14 @@ export default function WorkerDashboard({
   camera_required = false,
 }) {
   const navigate = useNavigate()
+  const contentRef = useRef(null)
+  const sectionStorageKey = `tallygo_worker_last_section_${worker.worker_id}`
   const currentDate = getIndiaDate()
   const currentMonth = currentDate.slice(0, 7)
-  const [activeSection, setActiveSection] = useState('today')
+  const [activeSection, setActiveSection] = useState(() => {
+    const savedSection = localStorage.getItem(sectionStorageKey)
+    return navigation.some(({ id }) => id === savedSection) ? savedSection : 'today'
+  })
   const [selectedMonth, setSelectedMonth] = useState(currentMonth)
   const [selectedCalendarDate, setSelectedCalendarDate] = useState(currentDate)
   const [attendanceDateFilter, setAttendanceDateFilter] = useState(currentDate)
@@ -151,6 +158,10 @@ export default function WorkerDashboard({
     ? selectedCalendarDate
     : `${selectedMonth}-01`
   const selectedCalendarDay = calendar.find((day) => day?.date === activeCalendarDate) || null
+
+  useEffect(() => {
+    localStorage.setItem(sectionStorageKey, activeSection)
+  }, [sectionStorageKey, activeSection])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60000)
@@ -323,7 +334,7 @@ export default function WorkerDashboard({
 
   function chooseSection(id) {
     setActiveSection(id)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    contentRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   const todayMinutes = today_attendance
@@ -344,22 +355,22 @@ export default function WorkerDashboard({
         : 'Verified and calculated at clock-out'
 
   return (
-    <main className="min-h-screen bg-canvas">
-      <header className="border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+    <main className="flex h-screen flex-col overflow-hidden bg-canvas">
+      <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs font-medium text-slate-500">Worker portal</p>
             <h1 className="truncate font-heading text-lg font-bold text-obsidian">{worker.shop_name}</h1>
           </div>
-          <button type="button" className="btn-secondary min-h-11 shrink-0 px-4" onClick={logout} disabled={submitting}>
+          <button type="button" className="btn-secondary min-h-10 shrink-0 px-4" onClick={logout} disabled={submitting}>
             {submitting ? 'Logging out...' : 'Logout'}
           </button>
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-7xl gap-5 px-3 py-4 pb-24 sm:px-5 lg:grid-cols-[15rem_minmax(0,1fr)] lg:px-8 lg:py-8 lg:pb-8">
-        <aside className="hidden lg:block">
-          <nav className="sticky top-6 rounded-card border border-slate-200 bg-white p-3 shadow-card" aria-label="Worker dashboard">
+      <div className="mx-auto grid min-h-0 w-full max-w-7xl flex-1 grid-rows-[minmax(0,1fr)] gap-5 overflow-hidden px-3 py-4 pb-24 sm:px-5 lg:grid-cols-[15rem_minmax(0,1fr)] lg:px-8 lg:py-8 lg:pb-8">
+        <aside className="hidden min-h-0 overflow-y-auto overscroll-contain lg:block">
+          <nav className="sticky top-4 rounded-card border border-slate-200 bg-white p-3 shadow-card" aria-label="Worker dashboard">
             <p className="px-3 py-2 text-xs font-bold uppercase tracking-wide text-slate-500">My workspace</p>
             <div className="grid gap-1">
               {navigation.map((item) => (
@@ -369,7 +380,7 @@ export default function WorkerDashboard({
           </nav>
         </aside>
 
-        <section className="min-w-0">
+        <section ref={contentRef} className="min-h-0 min-w-0 overflow-y-auto overscroll-contain">
           {(syncNotice || pageError) && (
             <div className="mb-4 grid gap-2">
               {syncNotice && (
@@ -507,7 +518,7 @@ function TodaySection({ worker, attendance, cameraRequired, holiday, todayMinute
                   {attendance.auto_clock_out && <AutoClockOutBadge />}
                 </div>
                 {!attendance.check_out_time && (
-                  <button type="button" className="btn-primary min-h-11 px-4" onClick={onCamera}>
+                  <button type="button" className="btn-primary min-h-10 px-4" onClick={onCamera}>
                     <span className="inline-flex items-center gap-2"><Icon name="camera" size={18} /> Clock Out with Photo</span>
                   </button>
                 )}
@@ -539,7 +550,7 @@ function TodaySection({ worker, attendance, cameraRequired, holiday, todayMinute
                 <p className="text-sm font-bold text-obsidian">Clock-in is required</p>
                 <p className="mt-1 text-sm text-slate-600">Continue to the camera gate to take your selfie and record attendance.</p>
               </div>
-              <button type="button" className="btn-primary min-h-11 px-4" onClick={onCamera}>
+              <button type="button" className="btn-primary min-h-10 px-4" onClick={onCamera}>
                 <span className="inline-flex items-center gap-2"><Icon name="camera" size={18} /> Clock In</span>
               </button>
             </div>
@@ -601,8 +612,8 @@ function AttendanceSection({
         <div className="flex flex-wrap items-end justify-between gap-3">
           <MonthPicker value={selectedMonth} max={maxMonth} onChange={onMonthChange} />
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-secondary min-h-11 px-4" onClick={onToday}>Today</button>
-            <button type="button" className="btn-secondary min-h-11 px-4" onClick={onAllDates}>All dates</button>
+            <button type="button" className="btn-secondary min-h-10 px-4" onClick={onToday}>Today</button>
+            <button type="button" className="btn-secondary min-h-10 px-4" onClick={onAllDates}>All dates</button>
           </div>
         </div>
         <div className="mt-5 grid grid-cols-7 gap-1.5 sm:gap-2" role="grid" aria-label={`${monthLabel} attendance calendar`}>
@@ -669,16 +680,16 @@ function AttendanceSection({
             <input className="field-input" type="search" value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Status, date, time or amount" aria-label="Search attendance history" />
           </label>
           <label className="field-label">Date
-            <input className="field-input" type="date" value={dateFilter} max={maxDate} onChange={(event) => onDateFilter(event.target.value)} aria-label="Filter attendance by date" />
+            <ProfessionalDatePicker label="" value={dateFilter} max={maxDate} onChange={onDateFilter} />
           </label>
           <label className="field-label">Status
-            <select className="field-input" value={status} onChange={(event) => onStatus(event.target.value)} aria-label="Filter attendance status">
+            <SelectField className="field-input" value={status} onChange={(event) => onStatus(event.target.value)} aria-label="Filter attendance status">
             <option value="all">All records</option>
             <option value="present">Present</option>
             <option value="absent">Absent</option>
             <option value="holiday">Holiday</option>
             <option value="missed">Missed clock-out</option>
-            </select>
+            </SelectField>
           </label>
           <AmountRangeFilter
             minimum={amountMinimum}
@@ -757,15 +768,15 @@ function MoneySection({
       <section className="rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <SectionHeading title="Money, advances & payouts" subtitle="Your read-only salary ledger, calculated using recorded earnings and payments." />
-          <button type="button" className="btn-primary min-h-11 shrink-0 px-4" onClick={onDownloadSlip} disabled={slipBusy}>
+          <button type="button" className="btn-primary min-h-10 shrink-0 px-4" onClick={onDownloadSlip} disabled={slipBusy}>
             <span className="inline-flex items-center gap-2"><Icon name="download" size={18} /> {slipBusy ? 'Preparing PDF...' : 'Download PDF slip'}</span>
           </button>
         </div>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <MonthPicker value={selectedMonth} max={maxMonth} onChange={onMonthChange} />
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-secondary min-h-11 px-4" onClick={onToday}>Today</button>
-            <button type="button" className="btn-secondary min-h-11 px-4" onClick={onAllDates}>All dates</button>
+            <button type="button" className="btn-secondary min-h-10 px-4" onClick={onToday}>Today</button>
+            <button type="button" className="btn-secondary min-h-10 px-4" onClick={onAllDates}>All dates</button>
           </div>
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -773,7 +784,7 @@ function MoneySection({
             <input className="field-input" type="search" value={search} onChange={(event) => onSearch(event.target.value)} placeholder="Date, note, amount or mode" />
           </label>
           <label className="field-label">Date
-            <input className="field-input" type="date" value={dateFilter} max={maxDate} onChange={(event) => onDateFilter(event.target.value)} aria-label="Filter transactions by date" />
+            <ProfessionalDatePicker label="" value={dateFilter} max={maxDate} onChange={onDateFilter} />
           </label>
           <AmountRangeFilter
             minimum={amountMinimum}
@@ -877,12 +888,9 @@ function ProfileSection({ worker, shop }) {
 
 function MonthPicker({ value, max, onChange }) {
   return (
-    <label className="mt-4 flex max-w-xs flex-col gap-1 text-xs font-semibold text-slate-600">
-      Month
-      <input className="field-input" type="month" value={value} max={max} onChange={(event) => {
-        if (event.target.value && event.target.value <= max) onChange(event.target.value)
-      }} />
-    </label>
+    <ProfessionalMonthPicker className="mt-4 max-w-xs" label="Month" value={value} max={max} onChange={(nextValue) => {
+      if (nextValue && nextValue <= max) onChange(nextValue)
+    }} />
   )
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
+import Icon from '../../components/ui/Icon'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 
@@ -72,8 +73,8 @@ export default function SuperAdminDashboard() {
   }
 
   return (
-    <main className="min-h-screen bg-canvas">
-      <header className="border-b border-slate-200 bg-white px-4 py-4">
+    <main className="flex h-screen flex-col overflow-hidden bg-canvas">
+      <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-4">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <CodexLogo compact />
@@ -85,7 +86,8 @@ export default function SuperAdminDashboard() {
           <button type="button" className="btn-secondary px-4" onClick={logout}>Logout</button>
         </div>
       </header>
-      <section className="mx-auto max-w-6xl p-4 sm:p-6">
+      <section className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="mx-auto max-w-6xl p-4 sm:p-6">
         {error && <p role="alert" className="mb-4 rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
         {notice && <p role="status" className="mb-4 rounded-control border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</p>}
         {loading ? (
@@ -122,7 +124,7 @@ export default function SuperAdminDashboard() {
                       <td className="p-4 text-slate-600">{formatDate(shop.trial_ends_at)}</td>
                       <td className="p-4">
                         <div className="flex min-w-52 flex-wrap gap-2">
-                          <button type="button" className="rounded-control border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-700" onClick={() => updateStatus(shop, 'active', shop.trial_ends_at)}>Activate</button>
+                          <button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-emerald-200 text-emerald-700 hover:bg-emerald-50" onClick={() => updateStatus(shop, 'active', shop.trial_ends_at)} aria-label={`Activate ${shop.shop_name}`} title="Activate"><Icon name="activate" size={18} /></button>
                           <button type="button" className="rounded-control border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700" onClick={() => updateStatus(shop, 'trial', new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString())}>Extend Trial</button>
                           <button type="button" className="rounded-control border border-red-200 px-3 py-2 text-xs font-bold text-red-700" onClick={() => updateStatus(shop, 'suspended', shop.trial_ends_at)}>Suspend</button>
                         </div>
@@ -134,6 +136,7 @@ export default function SuperAdminDashboard() {
             </div>
           </div>
         )}
+        </div>
       </section>
     </main>
   )

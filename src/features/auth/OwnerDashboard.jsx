@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Icon from '../../components/ui/Icon'
+import LoadingScreen from '../../components/ui/LoadingScreen'
 import AmountRangeFilter from '../../components/ui/AmountRangeFilter'
 import ListPagination from '../../components/ui/ListPagination'
+import SelectField from '../../components/ui/SelectField'
+import { DatePicker, DateTimePicker, MonthPicker, TimePicker } from '../../components/ui/ProfessionalCalendar'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import {
@@ -20,6 +23,7 @@ import { matchesAmountRange, paginateItems } from '../../utils/listFilters'
 
 const workerColumns = 'id,shop_id,name,mobile,monthly_salary,per_day_rate,piece_rate,is_active,created_at,updated_at'
 const listPageSize = 8
+const currentYear = new Date().getFullYear()
 
 const tabs = [
   ['dashboard', 'Dashboard', 'dashboard'],
@@ -88,15 +92,20 @@ function isMobileDevice() {
   return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1
 }
 
-function MetricCard({ label, value, icon }) {
+function MetricCard({ label, value, icon, onClick }) {
+  const Component = onClick ? 'button' : 'div'
   return (
-    <div className="rounded-card border border-slate-200 bg-white p-4 shadow-card">
+    <Component
+      type={onClick ? 'button' : undefined}
+      onClick={onClick}
+      className={`min-w-0 rounded-card border border-slate-200 bg-white p-4 text-left shadow-card ${onClick ? 'group transition hover:-translate-y-0.5 hover:shadow-lg focus:outline-none focus-visible:outline-none focus-visible:ring-0' : ''}`}
+    >
       <div className="flex items-start justify-between gap-2">
-        <p className="text-xs font-medium text-slate-500">{label}</p>
+        <p className={`break-words text-xs font-medium text-slate-500 ${onClick ? 'group-hover:text-cobalt group-focus-visible:text-cobalt group-active:text-cobalt' : ''}`}>{label}</p>
         {icon && <span className="text-cobalt"><Icon name={icon} size={17} /></span>}
       </div>
-      <p className="mt-2 text-lg font-bold text-obsidian">{value}</p>
-    </div>
+      <p className={`mt-2 break-words text-lg font-bold text-obsidian [overflow-wrap:anywhere] ${onClick ? 'group-hover:text-cobalt group-focus-visible:text-cobalt group-active:text-cobalt' : ''}`}>{value}</p>
+    </Component>
   )
 }
 
@@ -107,9 +116,13 @@ function AutoClockOutBadge() {
 export default function OwnerDashboard() {
   const { ownerShop, logoutOwner, refreshAccount, session } = useAuth()
   const navigate = useNavigate()
+  const tabStorageKey = session?.user?.id ? `tallygo_owner_last_tab_${session.user.id}` : ''
   const today = getIndiaDate()
   const currentMonth = today.slice(0, 7)
-  const [tab, setTab] = useState('dashboard')
+  const [tab, setTab] = useState(() => {
+    const savedTab = tabStorageKey ? localStorage.getItem(tabStorageKey) : ''
+    return tabs.some(([id]) => id === savedTab) ? savedTab : 'dashboard'
+  })
   const [shop, setShop] = useState(ownerShop || {})
   const [selectedMonth, setSelectedMonth] = useState(currentMonth)
   const [attendanceDateFilter, setAttendanceDateFilter] = useState(today)
@@ -118,6 +131,7 @@ export default function OwnerDashboard() {
   const periodDate = new Date(year, month - 1, 1)
   const monthLabel = periodDate.toLocaleString('en-IN', { month: 'long', year: 'numeric' })
   const [moreOpen, setMoreOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [workers, setWorkers] = useState([])
   const [attendance, setAttendance] = useState([])
   const [todayAttendanceData, setTodayAttendanceData] = useState([])
@@ -148,6 +162,9 @@ export default function OwnerDashboard() {
   const [payrollAmountMin, setPayrollAmountMin] = useState('')
   const [payrollAmountMax, setPayrollAmountMax] = useState('')
   const [payrollPage, setPayrollPage] = useState(1)
+  const [dashboardPopup, setDashboardPopup] = useState(null)
+  const [dashboardPopupPage, setDashboardPopupPage] = useState(1)
+  const [dashboardRecentPage, setDashboardRecentPage] = useState(1)
   const [selectedWorker, setSelectedWorker] = useState(null)
   const [selectedQr, setSelectedQr] = useState(null)
   const [qrImageState, setQrImageState] = useState({ id: null, url: '' })
@@ -161,6 +178,10 @@ export default function OwnerDashboard() {
     name: session?.user?.user_metadata?.full_name || '',
     email: session?.user?.email || '',
   })
+
+  useEffect(() => {
+    if (tabStorageKey) localStorage.setItem(tabStorageKey, tab)
+  }, [tabStorageKey, tab])
 
   const [workerForm, setWorkerForm] = useState({
     id: null,
@@ -1112,11 +1133,7 @@ export default function OwnerDashboard() {
     shop.shift_start,
     Number(shop.late_allowance_minutes ?? 30),
   ) > 0).length
-  const overtimeToday = todayAttendance.reduce((sum, item) => sum + (item.auto_clock_out ? 0 : Number(item.overtime_amt || 0)), 0)
   const absentToday = Math.max(0, workers.filter((worker) => worker.is_active).length - presentToday)
-  const monthlyOvertime = attendance
-    .filter((item) => item.att_date.slice(0, 7) === selectedMonth && item.att_date <= today)
-    .reduce((sum, item) => sum + (item.auto_clock_out ? 0 : Number(item.overtime_amt || 0)), 0)
   const autoClockOutsToday = todayAttendance.filter((item) => item.auto_clock_out).length
   const monthlyAdvances = advances
     .filter((item) => item.adv_date.slice(0, 7) === selectedMonth && item.adv_date <= today)
@@ -1124,7 +1141,6 @@ export default function OwnerDashboard() {
   const monthlyPayouts = salaryPayouts
     .filter((item) => item.payout_date.slice(0, 7) === selectedMonth && item.payout_date <= today)
     .reduce((sum, item) => sum + Number(item.amount || 0), 0)
-  const estimatedPayable = payrollRows.reduce((sum, row) => sum + row.net, 0)
   const workerDetail = selectedWorker
     ? payrollRows.find((row) => row.worker.id === selectedWorker.id)
     : null
@@ -1227,79 +1243,150 @@ export default function OwnerDashboard() {
     : 0
   const perMinutePreview = perHourPreview / 60
 
-  return (
-    <main className="min-h-screen bg-canvas">
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-6">
-        <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <button type="button" className="grid h-10 w-10 shrink-0 place-items-center rounded-control text-slate-700 hover:bg-slate-100 lg:hidden" aria-label="Open navigation" onClick={() => setMoreOpen(true)}>
-              <span className="text-xl" aria-hidden="true">☰</span>
-            </button>
-            <div className="min-w-0">
-              <h1 className="truncate font-heading text-lg font-bold text-obsidian">{shop.shop_name || 'Your Workspace'}</h1>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button type="button" className="btn-secondary min-h-10 px-3" onClick={() => setTab('profile')}>
-              <Icon name="profile" size={17} /><span className="hidden sm:inline">Profile</span>
-            </button>
-            <button type="button" className="btn-secondary min-h-10 px-3" onClick={logout}>Logout</button>
-          </div>
-        </div>
-      </header>
+  const dashboardPopupRows = (() => {
+    if (dashboardPopup === 'workers') return workers.filter((worker) => worker.is_active).map((worker) => ({
+      id: worker.id,
+      primary: worker.name,
+      secondary: worker.mobile,
+      value: formatMoney(worker.monthly_salary),
+    }))
+    if (dashboardPopup === 'present') return todayAttendanceData.filter((item) => item.status === 'present').map((item) => {
+      const worker = workers.find((entry) => entry.id === item.worker_id)
+      return { id: item.id, primary: worker?.name || 'Worker', secondary: `${item.att_date} · In ${formatTime(item.check_in_time)}`, value: item.check_out_time ? `Out ${formatTime(item.check_out_time)}` : 'Present' }
+    })
+    if (dashboardPopup === 'absent') {
+      const presentIds = new Set(todayAttendanceData.filter((item) => item.status === 'present').map((item) => item.worker_id))
+      return workers.filter((worker) => worker.is_active && !presentIds.has(worker.id)).map((worker) => ({
+        id: worker.id, primary: worker.name, secondary: worker.mobile, value: 'Absent',
+      }))
+    }
+    if (dashboardPopup === 'late') return todayAttendanceData.filter((item) => calculateLateMinutes(item.check_in_time, item.att_date, shop.shift_start, Number(shop.late_allowance_minutes ?? 30)) > 0).map((item) => {
+      const worker = workers.find((entry) => entry.id === item.worker_id)
+      const minutes = calculateLateMinutes(item.check_in_time, item.att_date, shop.shift_start, Number(shop.late_allowance_minutes ?? 30))
+      return { id: item.id, primary: worker?.name || 'Worker', secondary: `In ${formatTime(item.check_in_time)} · ${item.att_date}`, value: formatDuration(minutes) }
+    })
+    if (dashboardPopup === 'missed') return todayAttendanceData.filter((item) => item.auto_clock_out).map((item) => {
+      const worker = workers.find((entry) => entry.id === item.worker_id)
+      return { id: item.id, primary: worker?.name || 'Worker', secondary: item.att_date, value: 'Auto clock-out' }
+    })
+    if (dashboardPopup === 'advances') return advances.filter((item) => item.adv_date.slice(0, 7) === selectedMonth && item.adv_date <= today).map((item) => {
+      const worker = workers.find((entry) => entry.id === item.worker_id)
+      return { id: item.id, primary: worker?.name || 'Worker', secondary: `${item.adv_date}${item.note ? ` · ${item.note}` : ''}`, value: formatMoney(item.amount) }
+    })
+    if (dashboardPopup === 'payouts') return salaryPayouts.filter((item) => item.payout_date.slice(0, 7) === selectedMonth && item.payout_date <= today).map((item) => {
+      const worker = workers.find((entry) => entry.id === item.worker_id)
+      return { id: item.id, primary: worker?.name || 'Worker', secondary: `${item.payout_date}${item.note ? ` · ${item.note}` : ''} · ${item.payment_mode || 'cash'}`, value: formatMoney(item.amount) }
+    })
+    return []
+  })()
 
-      <div className="mx-auto flex max-w-[1600px]">
+  const dashboardPopupTitles = {
+    workers: 'Active workers',
+    present: 'Present today',
+    absent: 'Absent today',
+    late: 'Late arrivals',
+    missed: 'Missed clock-outs',
+    advances: `Advances · ${monthLabel}`,
+    payouts: `Salary payouts · ${monthLabel}`,
+  }
+
+  if (loading) {
+    return <LoadingScreen title="Preparing your workspace" description="Loading your attendance, payroll and team data." />
+  }
+
+  return (
+    <main className="owner-dashboard-shell flex h-screen flex-col overflow-hidden bg-canvas">
+      <div className="flex min-h-0 w-full flex-1 overflow-hidden">
         {moreOpen && <button className="fixed inset-0 z-40 bg-obsidian/35 lg:hidden" aria-label="Close navigation" onClick={() => setMoreOpen(false)} />}
-        <aside className={`${moreOpen ? 'fixed inset-y-0 left-0 z-50 block w-72 shadow-2xl' : 'hidden'} border-r border-slate-200 bg-white lg:sticky lg:top-[68px] lg:block lg:h-[calc(100vh-68px)] lg:w-60 lg:shrink-0`}>
-          <div className="flex h-full flex-col overflow-y-auto p-3">
-            <div className="mb-3 flex items-center justify-between px-3 py-2 lg:hidden">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Workspace menu</span>
-              <button type="button" className="grid h-9 w-9 place-items-center rounded-control hover:bg-slate-100" onClick={() => setMoreOpen(false)} aria-label="Close navigation">×</button>
+        <aside className={`${moreOpen ? 'fixed inset-y-0 left-0 z-[60] block w-[min(18rem,calc(100vw-1rem))] shadow-2xl' : 'hidden'} fixed inset-y-0 left-0 bg-[var(--sidebar-surface)] shadow-[8px_0_30px_rgba(27,52,111,0.06)] transition-[width] lg:z-40 lg:block lg:h-screen ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-60'}`}>
+          <div className="flex h-full flex-col overflow-y-auto px-3 pb-3">
+            <div className="relative -mr-3 mb-4 flex min-h-14 items-center justify-center px-2 py-3">
+              <div className={`relative flex min-w-0 flex-1 translate-y-1 items-center justify-center ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+                <h1 className="w-full truncate text-center font-heading text-base font-bold text-obsidian">{shop.shop_name || 'Your Workspace'}</h1>
+                <svg className="owner-sidebar-underline" viewBox="0 0 120 20" fill="none" aria-hidden="true">
+                  <path className="owner-sidebar-underline-path" d="M3 10C31 3 88 3 117 10" pathLength="100" />
+                  <path className="owner-sidebar-underline-path" d="M25 16C45 11 75 11 96 14" pathLength="100" />
+                </svg>
+              </div>
+              <button type="button" className={`owner-sidebar-toggle absolute left-3 hidden h-9 w-9 shrink-0 place-items-center rounded-control text-slate-600 transition hover:bg-cobalt/10 hover:text-cobalt lg:grid ${sidebarCollapsed ? 'lg:left-1/2 lg:ml-[-24px]' : ''}`} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+                <Icon name="sidebar" size={19} />
+              </button>
+              <button type="button" className="absolute right-0 grid h-9 w-9 shrink-0 place-items-center rounded-control text-slate-500 hover:bg-slate-100 lg:hidden" onClick={() => setMoreOpen(false)} aria-label="Close navigation" title="Close"><Icon name="close" size={18} /></button>
             </div>
-            <nav className="space-y-1" aria-label="Owner sections">
-              {tabs.map(([id, label, icon]) => (
-                <button
-                  type="button"
-                  key={id}
-                  onClick={() => { setTab(id); setMoreOpen(false) }}
-                  className={`flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition ${tab === id ? 'bg-cobalt/10 text-cobalt' : 'text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
-                >
-                  <Icon name={icon} size={18} /> {label}
-                </button>
-              ))}
-            </nav>
-            <div className="mt-auto rounded-control bg-slate-50 p-3">
-              <p className="text-xs font-semibold text-slate-700">Payroll period</p>
-              <p className="mt-1 text-xs text-slate-500">{monthLabel}</p>
+            <div className="relative">
+              <span
+                className="owner-sidebar-indicator"
+                aria-hidden="true"
+                style={{ transform: `translateY(${Math.max(tabs.findIndex(([id]) => id === tab), 0) * 48}px)` }}
+              />
+              <nav className="space-y-1" aria-label="Owner sections">
+                {tabs.map(([id, label, icon]) => (
+                  <button
+                    type="button"
+                    key={id}
+                    onClick={() => { setTab(id); setMoreOpen(false) }}
+                    title={sidebarCollapsed ? label : undefined}
+                    aria-current={tab === id ? 'page' : undefined}
+                    className={`owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''} ${tab === id ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
+                  >
+                    <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-current transition-all duration-300 ${tab === id ? 'owner-sidebar-icon-active bg-cobalt text-white' : ''}`}>
+                      <Icon name={icon} size={18} />
+                    </span>
+                    <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{label}</span>
+                  </button>
+                ))}
+              </nav>
+            </div>
+            <div className="mt-auto pt-3">
+              <div className={`owner-sidebar-brand rounded-control border border-slate-800 bg-black p-3 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+                <p className="font-heading text-sm font-bold text-white">TallyGo</p>
+                <p className="mt-0.5 text-xs font-semibold text-white">Attendance &amp; Payroll</p>
+                <p className="mt-2 text-[10px] leading-4 text-white">Design &amp; Develop by The Codex - Born To Build {currentYear}</p>
+              </div>
             </div>
           </div>
         </aside>
 
-      <section className="min-w-0 flex-1 p-4 pb-24 sm:p-6 sm:pb-24">
+      <section className={`owner-dashboard-content min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-24 transition-[margin] sm:px-6 sm:pb-24 ${sidebarCollapsed ? 'lg:ml-[76px]' : 'lg:ml-60'}`}>
+          <header className="owner-dashboard-header sticky top-0 z-50 -mx-4 mb-4 flex min-h-14 items-center justify-between gap-3 px-4 py-3 sm:-mx-6 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-cobalt/10 text-cobalt">
+                <Icon name="calculator" size={20} />
+              </span>
+              <h1 className="min-w-0 break-words font-heading text-sm font-bold text-obsidian sm:text-base">
+                TallyGo <span className="font-medium text-slate-600">- Attendance &amp; Payroll</span>
+              </h1>
+            </div>
+            <button type="button" className="btn-secondary owner-header-logout h-10 w-10 min-h-10 shrink-0 justify-center px-0 sm:w-auto sm:px-4" onClick={logout} aria-label="Logout" title="Logout">
+              <Icon name="logout" size={18} />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
+          </header>
         {error && <p role="alert" className="mb-4 rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
         {notice && <p role="status" className="mb-4 rounded-control border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</p>}
-        {loading ? (
-          <p className="rounded-card border border-slate-200 bg-white p-6 text-sm text-slate-600">Loading workspace...</p>
-        ) : (
-          <>
-            {['dashboard', 'attendance', 'workers', 'payroll'].includes(tab) && (
-              <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Selected period</p>
-                  <h2 className="mt-1 font-heading text-xl font-bold text-obsidian">{monthLabel}</h2>
-                </div>
-                <label className="field-label w-full sm:w-52">Month
-                  <input className="field-input" type="month" value={selectedMonth} max={currentMonth} onChange={(event) => {
-                    if (event.target.value && event.target.value <= currentMonth) {
-                      setSelectedMonth(event.target.value)
-                      setAttendanceDateFilter('')
-                      setAttendancePage(1)
-                      setPayrollPage(1)
-                    }
-                  }} />
-                </label>
+        <>
+            <div className="mb-5 flex flex-wrap items-end gap-4">
+              <div className="min-h-[48px]">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Selected period</p>
+                <h2 className="mt-1 font-heading text-xl leading-7 font-bold text-obsidian">{monthLabel}</h2>
               </div>
-            )}
+              <MonthPicker
+                className="w-full sm:w-52 [&_.field-input]:mt-0"
+                label=""
+                value={selectedMonth}
+                max={currentMonth}
+                onChange={(value) => {
+                  if (value && value <= currentMonth) {
+                    setSelectedMonth(value)
+                    setAttendanceDateFilter('')
+                    setAttendancePage(1)
+                    setPayrollPage(1)
+                    setDashboardRecentPage(1)
+                    setDashboardPopup(null)
+                  }
+                }}
+              />
+            </div>
 
             {tab === 'dashboard' && (
               <div className="space-y-5">
@@ -1308,51 +1395,55 @@ export default function OwnerDashboard() {
                   <h2 className="mt-1 font-heading text-2xl font-bold text-obsidian">{shop.shop_name || 'Your workspace'}</h2>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                  <MetricCard label="Total workers" value={workers.filter((worker) => worker.is_active).length} icon="users" />
-                  <MetricCard label="Present today" value={presentToday} icon="camera" />
-                  <MetricCard label="Absent today" value={absentToday} icon="calendar" />
-                  <MetricCard label="Late arrivals" value={lateToday} icon="clock" />
-                  <MetricCard label="Overtime today" value={formatMoney(overtimeToday)} icon="clock" />
-                  <MetricCard label="Missed clock-outs today" value={autoClockOutsToday} icon="clock" />
-                  <MetricCard label="Month overtime" value={formatMoney(monthlyOvertime)} icon="clock" />
-                  <MetricCard label="Advances this month" value={formatMoney(monthlyAdvances)} icon="wallet" />
-                  <MetricCard label="Salary paid this month" value={formatMoney(monthlyPayouts)} icon="wallet" />
-                  <MetricCard label="Net outstanding" value={formatMoney(estimatedPayable)} icon="download" />
+                  <MetricCard label="Total workers" value={workers.filter((worker) => worker.is_active).length} icon="users" onClick={() => { setDashboardPopupPage(1); setDashboardPopup('workers') }} />
+                  <MetricCard label="Present today" value={presentToday} icon="camera" onClick={() => { setDashboardPopupPage(1); setDashboardPopup('present') }} />
+                  <MetricCard label="Absent today" value={absentToday} icon="calendar" onClick={() => { setDashboardPopupPage(1); setDashboardPopup('absent') }} />
+                  <MetricCard label="Late arrivals" value={lateToday} icon="clock" onClick={() => { setDashboardPopupPage(1); setDashboardPopup('late') }} />
+                  <MetricCard label="Missed clock-outs today" value={autoClockOutsToday} icon="clock" onClick={() => { setDashboardPopupPage(1); setDashboardPopup('missed') }} />
+                  <MetricCard label="Advances this month" value={formatMoney(monthlyAdvances)} icon="wallet" onClick={() => { setDashboardPopupPage(1); setDashboardPopup('advances') }} />
+                  <MetricCard label="Salary paid this month" value={formatMoney(monthlyPayouts)} icon="wallet" onClick={() => { setDashboardPopupPage(1); setDashboardPopup('payouts') }} />
                 </div>
                 <div className="rounded-card border border-slate-200 bg-white p-5 shadow-card">
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div><h3 className="font-heading text-lg font-bold text-obsidian">Recent attendance</h3><p className="mt-1 text-sm text-slate-500">Latest check-ins and check-outs this month</p></div>
                     <button type="button" className="text-sm font-bold text-cobalt" onClick={() => setTab('attendance')}>View all</button>
                   </div>
                   <div className="mt-4 divide-y divide-slate-100">
-                    {attendance.slice(0, 6).length ? attendance.slice(0, 6).map((record) => {
+                    {paginateItems(attendance.filter((record) => record.att_date.slice(0, 7) === selectedMonth), dashboardRecentPage, listPageSize).length ? paginateItems(attendance.filter((record) => record.att_date.slice(0, 7) === selectedMonth), dashboardRecentPage, listPageSize).map((record) => {
                       const worker = workers.find((item) => item.id === record.worker_id)
                       return <div key={record.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-                        <div><p className="font-semibold text-obsidian">{worker?.name || 'Worker'}</p><p className="text-xs text-slate-500">{record.att_date} · In {formatTime(record.check_in_time)}{record.check_out_time ? ` · Out ${formatTime(record.check_out_time)}` : ''}</p></div>
+                        <div className="min-w-0"><p className="break-words font-semibold text-obsidian">{worker?.name || 'Worker'}</p><p className="break-words text-xs text-slate-500">{record.att_date} · In {formatTime(record.check_in_time)}{record.check_out_time ? ` · Out ${formatTime(record.check_out_time)}` : ''}</p></div>
                         <span className="flex flex-col items-end gap-1"><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold capitalize text-emerald-700">{record.status}</span>{record.auto_clock_out && <AutoClockOutBadge />}</span>
                       </div>
                     }) : <p className="py-4 text-sm text-slate-500">No attendance for this month yet.</p>}
                   </div>
+                  {attendance.filter((record) => record.att_date.slice(0, 7) === selectedMonth).length > 0 && (
+                    <div className="mt-3">
+                      <ListPagination
+                        page={dashboardRecentPage}
+                        pageSize={listPageSize}
+                        total={attendance.filter((record) => record.att_date.slice(0, 7) === selectedMonth).length}
+                        onPageChange={setDashboardRecentPage}
+                        label="attendance entries"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             )}
 
             {tab === 'shop' && (
-              <form className="grid gap-5 rounded-card border border-slate-200 bg-white p-5 shadow-card lg:grid-cols-2" onSubmit={saveShop}>
+              <form className="grid min-w-0 grid-cols-1 gap-5 rounded-card border border-slate-200 bg-white p-5 shadow-card lg:grid-cols-2" onSubmit={saveShop}>
                 <label className="field-label">Shop / Showroom / Factory Name
                   <input className="field-input" value={shop.shop_name || ''} onChange={(event) => setShop({ ...shop, shop_name: event.target.value })} required />
                 </label>
                 <label className="field-label">Business Category
-                  <select className="field-input" value={shop.business_type || 'shop'} onChange={(event) => setShop({ ...shop, business_type: event.target.value })}>
+                  <SelectField className="field-input" value={shop.business_type || 'shop'} onChange={(event) => setShop({ ...shop, business_type: event.target.value })}>
                     <option value="shop">Shop</option><option value="showroom">Showroom</option><option value="factory">Factory</option>
-                  </select>
+                  </SelectField>
                 </label>
-                <label className="field-label">Shift Start
-                  <input className="field-input" type="time" value={String(shop.shift_start || '').slice(0, 5)} onChange={(event) => setShop({ ...shop, shift_start: event.target.value })} required />
-                </label>
-                <label className="field-label">Shift End
-                  <input className="field-input" type="time" value={String(shop.shift_end || '').slice(0, 5)} onChange={(event) => setShop({ ...shop, shift_end: event.target.value })} required />
-                </label>
+                <TimePicker label="Shift Start" value={String(shop.shift_start || '').slice(0, 5)} onChange={(value) => setShop({ ...shop, shift_start: value })} required />
+                <TimePicker label="Shift End" value={String(shop.shift_end || '').slice(0, 5)} onChange={(value) => setShop({ ...shop, shift_end: value })} required />
                 <label className="field-label">Shift Hours
                   <input className="field-input" type="number" min="1" max="24" step="0.25" value={shop.shift_hours ?? 8} onChange={(event) => setShop({ ...shop, shift_hours: event.target.value })} required />
                 </label>
@@ -1366,31 +1457,33 @@ export default function OwnerDashboard() {
                   Overtime starts when a worker stays longer than {Number(shop.overtime_grace_minutes ?? 30)} minutes after shift-end. Once triggered, all extra time—including the grace period—is paid per minute.
                 </p>
                 <label className="field-label">Location Mode
-                  <select className="field-input" value={shop.location_mode || 'fixed'} onChange={(event) => setShop({ ...shop, location_mode: event.target.value })}>
+                  <SelectField className="field-input" value={shop.location_mode || 'fixed'} onChange={(event) => setShop({ ...shop, location_mode: event.target.value })}>
                     <option value="fixed">Fixed Location (50m Geofence)</option>
                     <option value="random">Random Location (Anywhere)</option>
-                  </select>
+                  </SelectField>
                 </label>
                 <label className="field-label">Salary Calculation Basis
-                  <select className="field-input" value={shop.salary_basis || 'fixed30'} onChange={(event) => setShop({ ...shop, salary_basis: event.target.value })}>
+                  <SelectField className="field-input" value={shop.salary_basis || 'fixed30'} onChange={(event) => setShop({ ...shop, salary_basis: event.target.value })}>
                     <option value="fixed30">Fixed 30 Days</option>
                     <option value="actual">Actual Month Days</option>
-                  </select>
+                  </SelectField>
                 </label>
                 <div className="lg:col-span-2 rounded-control border border-slate-200 p-4">
                   <p className="text-sm font-bold text-obsidian">Shop GPS location</p>
                   <p className="mt-1 text-sm text-slate-600">Use a mobile phone while standing inside the shop. Accuracy below 30 m is recommended.</p>
-                  <button type="button" className="btn-secondary mt-4" onClick={setCurrentLocation}><Icon name="location" /> Set Current Shop Location</button>
+                  <button type="button" className="btn-secondary mt-4 max-w-full flex-wrap whitespace-normal px-3 text-center sm:px-5" onClick={setCurrentLocation}><Icon name="location" /> Set Current Shop Location</button>
                   {gpsMessage && <p className="mt-3 text-sm font-medium text-cobalt">{gpsMessage}</p>}
                   {gpsAccuracy !== null && <p className="mt-1 text-xs text-slate-500">GPS accuracy: {gpsAccuracy} m</p>}
                   {shop.shop_lat && shop.shop_lng && <p className="mt-2 text-xs tabular-nums text-slate-500">{Number(shop.shop_lat).toFixed(6)}, {Number(shop.shop_lng).toFixed(6)}</p>}
                 </div>
-                <button type="submit" className="btn-primary lg:col-span-2">Save Shop Settings</button>
+                <div className="lg:col-span-2">
+                  <button type="submit" className="btn-primary min-h-10 px-5 py-2">Save Shop Settings</button>
+                </div>
               </form>
             )}
 
             {tab === 'workers' && (
-              <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
+              <div className="grid gap-5 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
                 <form className="h-fit rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveWorker}>
                   <h2 className="font-heading text-lg font-bold text-obsidian">{workerForm.id ? 'Edit Worker' : 'Add Worker'}</h2>
                   <label className="field-label mt-4">Name<input className="field-input" value={workerForm.name} onChange={(event) => setWorkerForm({ ...workerForm, name: event.target.value })} required /></label>
@@ -1420,14 +1513,33 @@ export default function OwnerDashboard() {
                     </div>
                   </div>
                   <div className="overflow-hidden rounded-card border border-slate-200 bg-white shadow-card">
-                  <div className="overflow-x-auto">
+                  <div className="space-y-3 p-3 lg:hidden">
+                    {pagedWorkers.map((worker) => (
+                      <article key={worker.id} className="rounded-control border border-slate-200 p-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <h4 className="break-words font-bold text-obsidian">{worker.name}</h4>
+                            <p className="mt-1 break-all text-sm text-slate-500">{worker.mobile}</p>
+                          </div>
+                          <span className={`shrink-0 rounded-full px-2 py-1 text-xs ${worker.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{worker.is_active ? 'Active' : 'Inactive'}</span>
+                        </div>
+                        <p className="mt-3 text-sm text-slate-600">Monthly salary <strong className="text-obsidian">{formatMoney(worker.monthly_salary)}</strong></p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button type="button" className="btn-secondary min-h-9 px-3 text-xs" onClick={() => setSelectedWorker(worker)}>View</button>
+                          <button type="button" className="btn-secondary min-h-9 px-3 text-xs" onClick={() => editWorker(worker)}>Edit</button>
+                          {worker.is_active && <button type="button" className="min-h-9 rounded-control border border-red-200 px-3 text-xs font-bold text-red-600 hover:bg-red-50" onClick={() => deactivateWorker(worker)}>Remove</button>}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                  <div className="hidden overflow-x-auto lg:block">
                     <table className="w-full text-left text-sm">
                       <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-4">Worker</th><th className="p-4">Mobile</th><th className="p-4">Salary</th><th className="p-4">Status</th><th className="p-4">Actions</th></tr></thead>
                       <tbody>{pagedWorkers.map((worker) => (
                         <tr className="border-t border-slate-100" key={worker.id}>
                           <td className="p-4 font-semibold">{worker.name}</td><td className="p-4 tabular-nums">{worker.mobile}</td><td className="p-4 tabular-nums">{formatMoney(worker.monthly_salary)}</td>
                           <td className="p-4"><span className={`rounded-full px-2 py-1 text-xs ${worker.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{worker.is_active ? 'Active' : 'Inactive'}</span></td>
-                          <td className="p-4"><div className="flex flex-wrap gap-3"><button type="button" className="font-semibold text-cobalt" onClick={() => setSelectedWorker(worker)}>View</button><button type="button" className="font-semibold text-cobalt" onClick={() => editWorker(worker)}>Edit</button>{worker.is_active && <button type="button" className="font-semibold text-red-600" onClick={() => deactivateWorker(worker)}>Remove</button>}</div></td>
+                          <td className="p-4"><div className="flex flex-wrap items-center gap-1"><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-cobalt hover:bg-cobalt/10" onClick={() => setSelectedWorker(worker)} aria-label={`View ${worker.name}`} title="View"><Icon name="eye" size={17} /></button><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-slate-600 hover:bg-slate-100" onClick={() => editWorker(worker)} aria-label={`Edit ${worker.name}`} title="Edit"><Icon name="edit" size={17} /></button>{worker.is_active && <button type="button" className="grid h-8 w-8 place-items-center rounded-control text-red-600 hover:bg-red-50" onClick={() => deactivateWorker(worker)} aria-label={`Remove ${worker.name}`} title="Remove"><Icon name="trash" size={17} /></button>}</div></td>
                         </tr>
                       ))}</tbody>
                     </table>
@@ -1439,7 +1551,7 @@ export default function OwnerDashboard() {
                   <div className="rounded-card border border-slate-200 bg-white p-5 shadow-card">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Worker profile</p><h3 className="mt-1 font-heading text-xl font-bold text-obsidian">{selectedWorker.name}</h3><p className="mt-1 text-sm text-slate-500">Added {new Date(selectedWorker.created_at).toLocaleString('en-IN')} · {selectedWorker.mobile}</p>{selectedWorker.updated_at && <p className="mt-1 text-xs text-slate-400">Last updated {new Date(selectedWorker.updated_at).toLocaleString('en-IN')}</p>}</div>
-                      <div className="flex flex-wrap gap-2"><button type="button" className="btn-secondary min-h-10 px-3" disabled={slipBusyWorker === selectedWorker.id} onClick={() => downloadSalarySlip(workerDetail)}>PDF slip</button><button type="button" className="btn-secondary min-h-10 px-3" disabled={slipBusyWorker === selectedWorker.id} onClick={() => shareSalarySlip(workerDetail)}>Share PDF</button><button type="button" className="btn-secondary min-h-10 px-3" onClick={() => openWorkerWhatsApp(workerDetail)}>WhatsApp</button><button type="button" className="btn-secondary min-h-10 px-3" onClick={() => editWorker(selectedWorker)}>Edit</button>{selectedWorker.is_active && <button type="button" className="btn-secondary min-h-10 border-red-200 px-3 text-red-600" onClick={() => deactivateWorker(selectedWorker)}>Remove</button>}<button type="button" className="btn-secondary min-h-10 px-3" onClick={() => setSelectedWorker(null)}>Close</button></div>
+                      <div className="flex flex-wrap gap-1"><button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-slate-200 text-cobalt hover:bg-cobalt/10" disabled={slipBusyWorker === selectedWorker.id} onClick={() => downloadSalarySlip(workerDetail)} aria-label="Download PDF slip" title="Download PDF"><Icon name="pdf" size={18} /></button><button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-slate-200 text-cobalt hover:bg-cobalt/10" disabled={slipBusyWorker === selectedWorker.id} onClick={() => shareSalarySlip(workerDetail)} aria-label="Share PDF" title="Share PDF"><Icon name="share" size={18} /></button><button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-slate-200 text-emerald-700 hover:bg-emerald-50" onClick={() => openWorkerWhatsApp(workerDetail)} aria-label="Open WhatsApp" title="WhatsApp"><Icon name="whatsapp" size={21} /></button><button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-slate-200 text-slate-600 hover:bg-slate-100" onClick={() => editWorker(selectedWorker)} aria-label="Edit worker" title="Edit"><Icon name="edit" size={18} /></button>{selectedWorker.is_active && <button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-red-200 text-red-600 hover:bg-red-50" onClick={() => deactivateWorker(selectedWorker)} aria-label="Remove worker" title="Remove"><Icon name="trash" size={18} /></button>}<button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-slate-200 text-slate-500 hover:bg-slate-100" onClick={() => setSelectedWorker(null)} aria-label="Close worker details" title="Close"><Icon name="close" size={18} /></button></div>
                     </div>
                     <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
                       <MetricCard label="Monthly salary" value={formatMoney(selectedWorker.monthly_salary)} />
@@ -1499,20 +1611,23 @@ export default function OwnerDashboard() {
             {tab === 'attendance' && (
               <div className="space-y-5">
                 <div className="grid gap-3 rounded-card border border-slate-200 bg-white p-4 shadow-card sm:grid-cols-2 xl:grid-cols-4">
-                  <label className="field-label block w-full max-w-xs">Filter by date
-                    <input className="field-input" type="date" value={attendanceDateFilter} max={today} onChange={(event) => {
-                      const value = event.target.value
+                  <DatePicker
+                    className="w-full max-w-xs"
+                    label="Filter by date"
+                    value={attendanceDateFilter}
+                    max={today}
+                    onChange={(value) => {
                       if (value > today) return
                       setAttendanceDateFilter(value)
                       if (value) setSelectedMonth(value.slice(0, 7))
                       setAttendancePage(1)
-                    }} />
-                  </label>
+                    }}
+                  />
                   <label className="field-label block w-full max-w-xs">Clock-out type
-                    <select className="field-input" value={attendanceTypeFilter} onChange={(event) => { setAttendanceTypeFilter(event.target.value); setAttendancePage(1) }}>
+                    <SelectField className="field-input" value={attendanceTypeFilter} onChange={(event) => { setAttendanceTypeFilter(event.target.value); setAttendancePage(1) }}>
                       <option value="all">All attendance</option>
                       <option value="auto">Auto Clock-Out • Missed</option>
-                    </select>
+                    </SelectField>
                   </label>
                   <label className="field-label">Search
                     <input className="field-input" type="search" value={attendanceSearch} onChange={(event) => { setAttendanceSearch(event.target.value); setAttendancePage(1) }} placeholder="Worker, status, date, time…" />
@@ -1523,28 +1638,28 @@ export default function OwnerDashboard() {
                     onMinimumChange={(value) => { setAttendanceAmountMin(value); setAttendancePage(1) }}
                     onMaximumChange={(value) => { setAttendanceAmountMax(value); setAttendancePage(1) }}
                   />
-                  <div className="flex items-end gap-2 sm:col-span-2 xl:col-span-4">
-                    <button type="button" className="btn-secondary min-h-11" onClick={() => { setSelectedMonth(currentMonth); setAttendanceDateFilter(today); setAttendancePage(1) }}>Today</button>
-                    <button type="button" className="btn-secondary min-h-11" onClick={() => { setAttendanceDateFilter(''); setAttendancePage(1) }}>All dates this month</button>
+                  <div className="flex flex-wrap items-end gap-2 sm:col-span-2 xl:col-span-4">
+                    <button type="button" className="btn-secondary min-h-10" onClick={() => { setSelectedMonth(currentMonth); setAttendanceDateFilter(today); setAttendancePage(1) }}>Today</button>
+                    <button type="button" className="btn-secondary min-h-10" onClick={() => { setAttendanceDateFilter(''); setAttendancePage(1) }}>All dates this month</button>
                     <span className="self-center text-xs text-slate-500">{attendanceRows.length} matching records</span>
                   </div>
                 </div>
                 <form className="rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveAttendance}>
-                  <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-heading text-lg font-bold text-obsidian">{attendanceForm.id ? 'Edit attendance' : 'Manual attendance'}</h2><p className="mt-1 text-sm text-slate-500">Add or correct a worker record. Clock times are optional for absent/holiday records.</p></div>{attendanceForm.id && <button type="button" className="text-sm font-semibold text-slate-500" onClick={() => setAttendanceForm({ id: null, workerId: '', date: getIndiaDate(), checkIn: '', checkOut: '', status: 'present', pieces: '0', overtimeMinutes: '0', autoClockOut: false })}>Cancel edit</button>}</div>
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    <label className="field-label">Worker<select className="field-input" value={attendanceForm.workerId} onChange={(event) => setAttendanceForm({ ...attendanceForm, workerId: event.target.value })} required><option value="">Select worker</option>{workers.map((worker) => <option value={worker.id} key={worker.id}>{worker.name}</option>)}</select></label>
-                    <label className="field-label">Date<input className="field-input" type="date" value={attendanceForm.date} onChange={(event) => setAttendanceForm({ ...attendanceForm, date: event.target.value })} required /></label>
-                    <label className="field-label">Status<select className="field-input" value={attendanceForm.status} onChange={(event) => setAttendanceForm({ ...attendanceForm, status: event.target.value })}><option value="present">Present</option><option value="absent">Absent</option><option value="holiday">Holiday</option></select></label>
+                  <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-heading text-lg font-bold text-obsidian">{attendanceForm.id ? 'Edit attendance' : 'Manual attendance'}</h2><p className="mt-1 text-sm text-slate-500">Add or correct a worker record. Clock times are optional for absent/holiday records.</p></div>{attendanceForm.id && <button type="button" className="grid h-9 w-9 place-items-center rounded-control text-slate-500 hover:bg-slate-100" onClick={() => setAttendanceForm({ id: null, workerId: '', date: getIndiaDate(), checkIn: '', checkOut: '', status: 'present', pieces: '0', overtimeMinutes: '0', autoClockOut: false })} aria-label="Cancel edit" title="Cancel edit"><Icon name="close" size={18} /></button>}</div>
+                  <div className="attendance-form-fields mt-4 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <label className="field-label">Worker<SelectField className="field-input" value={attendanceForm.workerId} onChange={(event) => setAttendanceForm({ ...attendanceForm, workerId: event.target.value })} required><option value="">Select worker</option>{workers.map((worker) => <option value={worker.id} key={worker.id}>{worker.name}</option>)}</SelectField></label>
+                    <DatePicker label="Date" value={attendanceForm.date} max={today} onChange={(value) => setAttendanceForm({ ...attendanceForm, date: value })} required />
+                    <label className="field-label">Status<SelectField className="field-input" value={attendanceForm.status} onChange={(event) => setAttendanceForm({ ...attendanceForm, status: event.target.value })}><option value="present">Present</option><option value="absent">Absent</option><option value="holiday">Holiday</option></SelectField></label>
                     <label className="field-label">Pieces<input className="field-input" type="number" min="0" step="1" value={attendanceForm.pieces} onChange={(event) => setAttendanceForm({ ...attendanceForm, pieces: event.target.value })} /></label>
-                    <label className="field-label">Clock in<input className="field-input" type="datetime-local" value={attendanceForm.checkIn} onChange={(event) => setAttendanceForm({ ...attendanceForm, checkIn: event.target.value })} /></label>
-                    <label className="field-label">Clock out<input className="field-input" type="datetime-local" value={attendanceForm.checkOut} onChange={(event) => setAttendanceForm({ ...attendanceForm, checkOut: event.target.value })} /></label>
+                    <DateTimePicker label="Clock in" value={attendanceForm.checkIn} baseDate={attendanceForm.date} onChange={(value) => setAttendanceForm({ ...attendanceForm, checkIn: value })} />
+                    <DateTimePicker label="Clock out" value={attendanceForm.checkOut} baseDate={attendanceForm.date} onChange={(value) => setAttendanceForm({ ...attendanceForm, checkOut: value })} />
                     {!attendanceForm.checkOut && <label className="field-label">Manual overtime minutes<input className="field-input" type="number" min="0" step="1" value={attendanceForm.overtimeMinutes} onChange={(event) => setAttendanceForm({ ...attendanceForm, overtimeMinutes: event.target.value })} /></label>}
                     <div className="flex items-end"><button type="submit" className="btn-primary w-full">{attendanceForm.id ? 'Update entry' : 'Add entry'}</button></div>
                   </div>
                   <p className="mt-3 text-xs text-slate-500">Photo clock-ins/outs are securely stored for worker-captured records. Manual records are clearly identified by missing photos.</p>
                 </form>
 
-                <div className="space-y-3 md:hidden">
+                <div className="space-y-3 lg:hidden">
                   {pagedAttendance.map((item) => {
                     const worker = workers.find((entry) => entry.id === item.worker_id)
                     const lateMinutes = calculateLateMinutes(item.check_in_time, item.att_date, shop.shift_start, Number(shop.late_allowance_minutes ?? 30))
@@ -1557,13 +1672,13 @@ export default function OwnerDashboard() {
                         </div>
                         <div className="min-w-0 flex-1"><div className="flex justify-between gap-2"><p className="truncate font-bold text-obsidian">{worker?.name || 'Worker'}</p><span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold capitalize text-emerald-700">{item.status}</span></div><p className="mt-1 text-xs text-slate-500">{item.att_date} · In {formatTime(item.check_in_time)} · Out {formatTime(item.check_out_time)}</p>{item.auto_clock_out && <AutoClockOutBadge />}<p className="mt-1 text-xs text-slate-600">Worked {formatDuration(item.worked_minutes ?? calculateWorkedMinutes(item.check_in_time, item.check_out_time))} · Late {formatDuration(lateMinutes)} · OT {formatDuration(item.auto_clock_out ? 0 : item.overtime_minutes)} ({formatMoney(item.auto_clock_out ? 0 : item.overtime_amt)})</p>{item.early_leave_minutes > 0 && <p className="mt-1 text-xs text-amber-700">Early leave {formatDuration(item.early_leave_minutes)} · Earned {formatMoney(item.earned_amount)}</p>}<p className="mt-1 text-xs font-bold text-obsidian">Net amount {formatMoney(dailyNet)} · Pieces {item.pieces_done || 0}</p></div>
                       </div>
-                      <div className="mt-3 flex justify-end gap-4 text-sm"><button type="button" className="font-semibold text-cobalt" onClick={() => editAttendance(item)}>Edit</button><button type="button" className="font-semibold text-red-600" onClick={() => deleteAttendance(item)}>Delete</button></div>
+                      <div className="mt-3 flex justify-end gap-1"><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-slate-600 hover:bg-slate-100" onClick={() => editAttendance(item)} aria-label="Edit attendance" title="Edit"><Icon name="edit" size={17} /></button><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-red-600 hover:bg-red-50" onClick={() => deleteAttendance(item)} aria-label="Delete attendance" title="Delete"><Icon name="trash" size={17} /></button></div>
                     </article>
                   })}
                   {!attendanceRows.length && <p className="rounded-card border border-slate-200 bg-white p-6 text-sm text-slate-500">No attendance matches these filters.</p>}
                 </div>
 
-                <div className="hidden overflow-hidden rounded-card border border-slate-200 bg-white shadow-card md:block">
+                <div className="hidden overflow-hidden rounded-card border border-slate-200 bg-white shadow-card lg:block">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
                       <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-4">Photo</th><th className="p-4">Date / Worker</th><th className="p-4">In / Out</th><th className="p-4">Status</th><th className="p-4">Late</th><th className="p-4">Overtime</th><th className="p-4">Actions</th></tr></thead>
@@ -1576,7 +1691,7 @@ export default function OwnerDashboard() {
                           <td className="p-4"><p className="font-semibold">{worker?.name || 'Worker'}</p><p className="text-xs text-slate-500">{item.att_date}</p></td>
                           <td className="p-4 tabular-nums">{formatTime(item.check_in_time)} / {formatTime(item.check_out_time)}</td>
                           <td className="p-4 capitalize">{item.status}{item.auto_clock_out && <AutoClockOutBadge />}<p className="text-xs text-slate-500">{formatMoney(dailyNet)} net</p><p className="text-xs text-slate-500">Worked {formatDuration(item.worked_minutes ?? calculateWorkedMinutes(item.check_in_time, item.check_out_time))}</p>{item.early_leave_minutes > 0 && <p className="text-xs text-amber-700">Early {formatDuration(item.early_leave_minutes)} · {formatMoney(item.earned_amount)}</p>}</td><td className="p-4">{formatDuration(lateMinutes)}</td><td className="p-4">{formatDuration(item.auto_clock_out ? 0 : item.overtime_minutes)} · {formatMoney(item.auto_clock_out ? 0 : item.overtime_amt)}</td>
-                          <td className="p-4"><div className="flex gap-3"><button type="button" className="font-semibold text-cobalt" onClick={() => editAttendance(item)}>Edit</button><button type="button" className="font-semibold text-red-600" onClick={() => deleteAttendance(item)}>Delete</button></div></td>
+                          <td className="p-4"><div className="flex gap-1"><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-slate-600 hover:bg-slate-100" onClick={() => editAttendance(item)} aria-label="Edit attendance" title="Edit"><Icon name="edit" size={17} /></button><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-red-600 hover:bg-red-50" onClick={() => deleteAttendance(item)} aria-label="Delete attendance" title="Delete"><Icon name="trash" size={17} /></button></div></td>
                         </tr>
                       })}</tbody>
                     </table>
@@ -1588,11 +1703,11 @@ export default function OwnerDashboard() {
             )}
 
             {tab === 'advances' && (
-              <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
+              <div className="grid gap-5 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
                 <form className="h-fit rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveAdvance}>
                   <h2 className="font-heading text-lg font-bold text-obsidian">Record Advance</h2>
-                  <label className="field-label mt-4">Worker<select className="field-input" value={advanceForm.workerId} onChange={(event) => setAdvanceForm({ ...advanceForm, workerId: event.target.value })} required><option value="">Select worker</option>{workers.map((worker) => <option value={worker.id} key={worker.id}>{worker.name}</option>)}</select></label>
-                  <label className="field-label mt-4">Date<input className="field-input" type="date" value={advanceForm.date} onChange={(event) => setAdvanceForm({ ...advanceForm, date: event.target.value })} required /></label>
+                  <label className="field-label mt-4">Worker<SelectField className="field-input" value={advanceForm.workerId} onChange={(event) => setAdvanceForm({ ...advanceForm, workerId: event.target.value })} required><option value="">Select worker</option>{workers.map((worker) => <option value={worker.id} key={worker.id}>{worker.name}</option>)}</SelectField></label>
+                  <DatePicker className="mt-4" label="Date" value={advanceForm.date} max={today} onChange={(value) => setAdvanceForm({ ...advanceForm, date: value })} required />
                   <label className="field-label mt-4">Amount<input className="field-input" type="number" min="0" step="0.01" value={advanceForm.amount} onChange={(event) => setAdvanceForm({ ...advanceForm, amount: event.target.value })} required /></label>
                   <label className="field-label mt-4">Note<input className="field-input" value={advanceForm.note} onChange={(event) => setAdvanceForm({ ...advanceForm, note: event.target.value })} /></label>
                   <button type="submit" className="btn-primary mt-4 w-full">Save Advance</button>
@@ -1603,7 +1718,7 @@ export default function OwnerDashboard() {
                       <input className="field-input" type="search" value={advanceSearch} onChange={(event) => { setAdvanceSearch(event.target.value); setAdvancePage(1) }} placeholder="Worker, date, note or amount" />
                     </label>
                     <label className="field-label">Date
-                      <input className="field-input" type="date" value={advanceDateFilter} max={today} onChange={(event) => { setAdvanceDateFilter(event.target.value); setAdvancePage(1) }} />
+                      <DatePicker label="" value={advanceDateFilter} max={today} onChange={(value) => { setAdvanceDateFilter(value); setAdvancePage(1) }} />
                     </label>
                     <AmountRangeFilter
                       minimum={advanceAmountMin}
@@ -1611,16 +1726,16 @@ export default function OwnerDashboard() {
                       onMinimumChange={(value) => { setAdvanceAmountMin(value); setAdvancePage(1) }}
                       onMaximumChange={(value) => { setAdvanceAmountMax(value); setAdvancePage(1) }}
                     />
-                    <div className="flex items-end gap-2">
-                      <button type="button" className="btn-secondary min-h-11" onClick={() => { setAdvanceDateFilter(today); setAdvancePage(1) }}>Today</button>
-                      <button type="button" className="btn-secondary min-h-11" onClick={() => { setAdvanceDateFilter(''); setAdvancePage(1) }}>All dates</button>
+                    <div className="flex flex-wrap items-end gap-2">
+                      <button type="button" className="btn-secondary min-h-10" onClick={() => { setAdvanceDateFilter(today); setAdvancePage(1) }}>Today</button>
+                      <button type="button" className="btn-secondary min-h-10" onClick={() => { setAdvanceDateFilter(''); setAdvancePage(1) }}>All dates</button>
                       <span className="self-center text-xs text-slate-500">{filteredAdvances.length} matching</span>
                     </div>
                   </div>
                   <div className="mt-4 overflow-hidden rounded-control border border-slate-100">
                   {pagedAdvances.map((advance) => {
                     const worker = workers.find((entry) => entry.id === advance.worker_id)
-                    return <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 text-sm" key={advance.id}><div className="min-w-0"><p className="font-semibold text-obsidian">{worker?.name || 'Worker'}</p><p className="break-words text-slate-500">{advance.adv_date} · {advance.note || 'Advance'}</p></div><div className="text-right"><p className="font-bold">{formatMoney(advance.amount)}</p>{worker?.mobile && <a className="text-xs font-semibold text-emerald-700" target="_blank" rel="noreferrer" href={`https://wa.me/91${worker.mobile}?text=${encodeURIComponent(`Advance: ${formatMoney(advance.amount)} on ${advance.adv_date}`)}`}>WhatsApp</a>}</div></div>
+                    return <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 text-sm" key={advance.id}><div className="min-w-0"><p className="font-semibold text-obsidian">{worker?.name || 'Worker'}</p><p className="break-words text-slate-500">{advance.adv_date} · {advance.note || 'Advance'}</p></div>                    <div className="flex items-center gap-2 text-right"><p className="font-bold">{formatMoney(advance.amount)}</p>{worker?.mobile && <a className="grid h-8 w-8 place-items-center rounded-control text-emerald-700 hover:bg-emerald-50" target="_blank" rel="noreferrer" href={`https://wa.me/91${worker.mobile}?text=${encodeURIComponent(`Advance: ${formatMoney(advance.amount)} on ${advance.adv_date}`)}`} aria-label={`WhatsApp ${worker.name}`} title="WhatsApp"><Icon name="whatsapp" size={20} /></a>}</div></div>
                   })}
                   {!filteredAdvances.length && <p className="p-5 text-sm text-slate-500">No advances match these filters.</p>}
                   </div>
@@ -1631,25 +1746,25 @@ export default function OwnerDashboard() {
 
             {tab === 'payouts' && (
               <div className="space-y-5">
-                <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
+                <div className="grid gap-5 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
                   <form className="h-fit rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveSalaryPayout}>
                     <h2 className="font-heading text-lg font-bold text-obsidian">{payoutForm.id ? 'Edit salary payout' : 'Record salary payout'}</h2>
                     <p className="mt-1 text-sm text-slate-500">Keep salary payments separate from short-term advances.</p>
                     <label className="field-label mt-4">Worker
-                      <select className="field-input" value={payoutForm.workerId} onChange={(event) => setPayoutForm({ ...payoutForm, workerId: event.target.value })} required disabled={Boolean(payoutForm.id)}>
+                      <SelectField className="field-input" value={payoutForm.workerId} onChange={(event) => setPayoutForm({ ...payoutForm, workerId: event.target.value })} required disabled={Boolean(payoutForm.id)}>
                         <option value="">Select worker</option>{workers.map((worker) => <option value={worker.id} key={worker.id}>{worker.name}</option>)}
-                      </select>
+                      </SelectField>
                     </label>
                     <div className="mt-4 grid grid-cols-2 gap-3">
-                      <label className="field-label">Period from<input className="field-input" type="month" value={payoutForm.periodStart} onChange={(event) => setPayoutForm({ ...payoutForm, periodStart: event.target.value })} required /></label>
-                      <label className="field-label">Period to<input className="field-input" type="month" min={payoutForm.periodStart} value={payoutForm.periodEnd} onChange={(event) => setPayoutForm({ ...payoutForm, periodEnd: event.target.value })} required /></label>
+                      <MonthPicker label="Period from" value={payoutForm.periodStart} max={currentMonth} onChange={(value) => setPayoutForm({ ...payoutForm, periodStart: value, periodEnd: payoutForm.periodEnd < value ? value : payoutForm.periodEnd })} />
+                      <MonthPicker label="Period to" value={payoutForm.periodEnd} min={payoutForm.periodStart} max={currentMonth} onChange={(value) => setPayoutForm({ ...payoutForm, periodEnd: value })} />
                     </div>
-                    <label className="field-label mt-4">Payout date<input className="field-input" type="date" value={payoutForm.payoutDate} onChange={(event) => setPayoutForm({ ...payoutForm, payoutDate: event.target.value })} required /></label>
+                    <DatePicker className="mt-4" label="Payout date" value={payoutForm.payoutDate} max={today} onChange={(value) => setPayoutForm({ ...payoutForm, payoutDate: value })} required />
                     <label className="field-label mt-4">Amount paid<input className="field-input" type="number" min="0.01" step="0.01" value={payoutForm.amount} onChange={(event) => setPayoutForm({ ...payoutForm, amount: event.target.value })} required /></label>
                     <label className="field-label mt-4">Payment mode
-                      <select className="field-input" value={payoutForm.paymentMode} onChange={(event) => setPayoutForm({ ...payoutForm, paymentMode: event.target.value })}>
+                      <SelectField className="field-input" value={payoutForm.paymentMode} onChange={(event) => setPayoutForm({ ...payoutForm, paymentMode: event.target.value })}>
                         <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option>
-                      </select>
+                      </SelectField>
                     </label>
                     <label className="field-label mt-4">Note (optional)<input className="field-input" maxLength={500} value={payoutForm.note} onChange={(event) => setPayoutForm({ ...payoutForm, note: event.target.value })} placeholder="Festival settlement, month-end…" /></label>
                     <p className="mt-3 rounded-control bg-blue-50 p-3 text-xs leading-5 text-blue-800">Covered months are for reference. The balance is reduced on the actual payout date, so multi-month payouts are counted once and unpaid balances carry forward.</p>
@@ -1666,20 +1781,20 @@ export default function OwnerDashboard() {
                         <input className="field-input" type="search" value={payoutSearch} onChange={(event) => { setPayoutSearch(event.target.value); setPayoutPage(1) }} placeholder="Worker, mobile, note…" />
                       </label>
                       <label className="field-label">Worker
-                        <select className="field-input" value={payoutWorkerFilter} onChange={(event) => { setPayoutWorkerFilter(event.target.value); setPayoutPage(1) }}>
+                        <SelectField className="field-input" value={payoutWorkerFilter} onChange={(event) => { setPayoutWorkerFilter(event.target.value); setPayoutPage(1) }}>
                           <option value="all">All workers</option>{workers.map((worker) => <option value={worker.id} key={worker.id}>{worker.name}</option>)}
-                        </select>
+                        </SelectField>
                       </label>
                       <label className="field-label">Month / year
-                        <input className="field-input" type="month" value={payoutMonthFilter} max={currentMonth} onChange={(event) => { setPayoutMonthFilter(event.target.value); setPayoutPage(1) }} />
+                        <MonthPicker label="" value={payoutMonthFilter} max={currentMonth} onChange={(value) => { setPayoutMonthFilter(value); setPayoutPage(1) }} />
                       </label>
                       <label className="field-label">Payment mode
-                        <select className="field-input" value={payoutModeFilter} onChange={(event) => { setPayoutModeFilter(event.target.value); setPayoutPage(1) }}>
+                        <SelectField className="field-input" value={payoutModeFilter} onChange={(event) => { setPayoutModeFilter(event.target.value); setPayoutPage(1) }}>
                           <option value="all">All modes</option><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option>
-                        </select>
+                        </SelectField>
                       </label>
                       <label className="field-label">Payout date
-                        <input className="field-input" type="date" value={payoutDateFilter} max={today} onChange={(event) => { setPayoutDateFilter(event.target.value); setPayoutPage(1) }} />
+                        <DatePicker label="" value={payoutDateFilter} max={today} onChange={(value) => { setPayoutDateFilter(value); setPayoutPage(1) }} />
                       </label>
                       <AmountRangeFilter
                         minimum={payoutAmountMin}
@@ -1688,12 +1803,12 @@ export default function OwnerDashboard() {
                         onMaximumChange={(value) => { setPayoutAmountMax(value); setPayoutPage(1) }}
                         className="sm:col-span-2"
                       />
-                      <div className="flex items-end gap-2 sm:col-span-2">
-                        <button type="button" className="btn-secondary min-h-11" onClick={() => { setPayoutMonthFilter(currentMonth); setPayoutDateFilter(today); setPayoutPage(1) }}>Today</button>
-                        <button type="button" className="btn-secondary min-h-11" onClick={() => { setPayoutMonthFilter(''); setPayoutDateFilter(''); setPayoutPage(1) }}>All dates</button>
+                      <div className="flex flex-wrap items-end gap-2 sm:col-span-2">
+                        <button type="button" className="btn-secondary min-h-10" onClick={() => { setPayoutMonthFilter(currentMonth); setPayoutDateFilter(today); setPayoutPage(1) }}>Today</button>
+                        <button type="button" className="btn-secondary min-h-10" onClick={() => { setPayoutMonthFilter(''); setPayoutDateFilter(''); setPayoutPage(1) }}>All dates</button>
                       </div>
                     </div>
-                    <div className="mt-4 space-y-3 md:hidden">
+                    <div className="mt-4 space-y-3 lg:hidden">
                       {pagedPayouts.map((payout) => {
                         const worker = workers.find((item) => item.id === payout.worker_id)
                         const period = payout.period_start === payout.period_end
@@ -1702,12 +1817,12 @@ export default function OwnerDashboard() {
                         return <article className="rounded-control border border-slate-200 p-4" key={payout.id}>
                           <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate font-bold text-obsidian">{worker?.name || 'Worker'}</p><p className="mt-1 text-xs text-slate-500">{payout.payout_date} · Covers {period}</p></div><p className="shrink-0 font-bold text-obsidian">{formatMoney(payout.amount)}</p></div>
                           <p className="mt-2 text-xs text-slate-600">{payout.payment_mode.toUpperCase()} · {payout.note || 'No note'}</p>
-                          <div className="mt-3 flex justify-end gap-4 text-sm"><button type="button" className="font-semibold text-cobalt" onClick={() => editSalaryPayout(payout)}>Edit</button><button type="button" className="font-semibold text-red-600" onClick={() => deleteSalaryPayout(payout)}>Delete</button></div>
+                          <div className="mt-3 flex justify-end gap-1"><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-slate-600 hover:bg-slate-100" onClick={() => editSalaryPayout(payout)} aria-label="Edit salary payout" title="Edit"><Icon name="edit" size={17} /></button><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-red-600 hover:bg-red-50" onClick={() => deleteSalaryPayout(payout)} aria-label="Delete salary payout" title="Delete"><Icon name="trash" size={17} /></button></div>
                         </article>
                       })}
                       {!filteredPayouts.length && <p className="rounded-control bg-slate-50 p-5 text-sm text-slate-500">No salary payouts match these filters.</p>}
                     </div>
-                    <div className="mt-4 hidden overflow-x-auto md:block">
+                    <div className="mt-4 hidden overflow-x-auto lg:block">
                       <table className="w-full text-left text-sm">
                         <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-3">Worker</th><th className="p-3">Payout date</th><th className="p-3">Period covered</th><th className="p-3">Amount</th><th className="p-3">Mode / note</th><th className="p-3">Actions</th></tr></thead>
                         <tbody>{pagedPayouts.map((payout) => {
@@ -1717,7 +1832,7 @@ export default function OwnerDashboard() {
                             : `${payout.period_start.slice(0, 7)} – ${payout.period_end.slice(0, 7)}`
                           return <tr className="border-t border-slate-100" key={payout.id}>
                             <td className="p-3 font-semibold">{worker?.name || 'Worker'}</td><td className="p-3">{payout.payout_date}</td><td className="p-3">{period}</td><td className="p-3 font-bold">{formatMoney(payout.amount)}</td><td className="p-3">{payout.payment_mode.toUpperCase()} · {payout.note || '—'}</td>
-                            <td className="p-3"><div className="flex gap-3"><button type="button" className="font-semibold text-cobalt" onClick={() => editSalaryPayout(payout)}>Edit</button><button type="button" className="font-semibold text-red-600" onClick={() => deleteSalaryPayout(payout)}>Delete</button></div></td>
+                            <td className="p-3"><div className="flex gap-1"><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-slate-600 hover:bg-slate-100" onClick={() => editSalaryPayout(payout)} aria-label="Edit salary payout" title="Edit"><Icon name="edit" size={17} /></button><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-red-600 hover:bg-red-50" onClick={() => deleteSalaryPayout(payout)} aria-label="Delete salary payout" title="Delete"><Icon name="trash" size={17} /></button></div></td>
                           </tr>
                         })}</tbody>
                       </table>
@@ -1736,21 +1851,23 @@ export default function OwnerDashboard() {
                   <button type="button" className="btn-secondary" onClick={prepareHolidays}>Prepare 365 Days</button>
                 </div>
                 <form className="mt-5 grid gap-3 rounded-control border border-slate-200 p-4 sm:grid-cols-4" onSubmit={addHoliday}>
-                  <label className="field-label">Date<input className="field-input" type="date" value={holidayForm.date} onChange={(event) => setHolidayForm({ ...holidayForm, date: event.target.value })} required /></label>
+                  <DatePicker label="Date" value={holidayForm.date} onChange={(value) => setHolidayForm({ ...holidayForm, date: value })} required />
                   <label className="field-label sm:col-span-2">Festival / Regional Holiday<input className="field-input" value={holidayForm.title} onChange={(event) => setHolidayForm({ ...holidayForm, title: event.target.value })} maxLength={100} required /></label>
                   <label className="mt-7 flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={holidayForm.isPaidHoliday} onChange={(event) => setHolidayForm({ ...holidayForm, isPaidHoliday: event.target.checked })} /> Paid holiday</label>
-                  <button type="submit" className="btn-primary sm:col-span-4">Add Holiday</button>
+                  <div className="flex justify-start sm:col-span-4">
+                    <button type="submit" className="btn-primary min-h-10 px-5 py-2">Add Holiday</button>
+                  </div>
                 </form>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   <label className="field-label">Search holidays
                     <input className="field-input" type="search" value={holidaySearch} onChange={(event) => { setHolidaySearch(event.target.value); setHolidayPage(1) }} placeholder="Holiday name, date or paid status" />
                   </label>
                   <label className="field-label">Date
-                    <input className="field-input" type="date" value={holidayDateFilter} onChange={(event) => { setHolidayDateFilter(event.target.value); setHolidayPage(1) }} />
+                    <DatePicker label="" value={holidayDateFilter} onChange={(value) => { setHolidayDateFilter(value); setHolidayPage(1) }} />
                   </label>
-                  <div className="flex items-end gap-2 sm:col-span-2">
-                    <button type="button" className="btn-secondary min-h-11" onClick={() => { setHolidayDateFilter(today); setHolidayPage(1) }}>Today</button>
-                    <button type="button" className="btn-secondary min-h-11" onClick={() => { setHolidayDateFilter(''); setHolidayPage(1) }}>All dates</button>
+                  <div className="flex flex-wrap items-end gap-2 sm:col-span-2">
+                    <button type="button" className="btn-secondary min-h-10" onClick={() => { setHolidayDateFilter(today); setHolidayPage(1) }}>Today</button>
+                    <button type="button" className="btn-secondary min-h-10" onClick={() => { setHolidayDateFilter(''); setHolidayPage(1) }}>All dates</button>
                     <span className="self-center text-xs text-slate-500">{filteredHolidays.length} matching holidays</span>
                   </div>
                 </div>
@@ -1768,7 +1885,7 @@ export default function OwnerDashboard() {
             )}
 
             {tab === 'qr' && (
-              <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
+              <div className="grid gap-5 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
                 <div className="space-y-5">
                   <form className="rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveQrCode}>
                     <h2 className="font-heading text-lg font-bold text-obsidian">{qrForm.id ? 'Update QR code' : 'Add QR code'}</h2>
@@ -1787,7 +1904,7 @@ export default function OwnerDashboard() {
                     <div className="mt-3 divide-y divide-slate-100">
                       {pagedQrCodes.map((qr) => <div className="flex items-center justify-between gap-3 py-3" key={qr.id}>
                         <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setSelectedQr(qr)}><span className="block truncate text-sm font-semibold text-obsidian">{qr.title}</span><span className="block truncate text-xs text-slate-500">{qr.content}</span></button>
-                        <div className="flex gap-2"><button type="button" className="text-xs font-bold text-cobalt" onClick={() => { setQrForm({ id: qr.id, title: qr.title, content: qr.content }); setSelectedQr(qr) }}>Edit</button><button type="button" className="text-xs font-bold text-red-600" onClick={() => deleteQrCode(qr)}>Delete</button></div>
+                        <div className="flex gap-1"><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-slate-600 hover:bg-slate-100" onClick={() => { setQrForm({ id: qr.id, title: qr.title, content: qr.content }); setSelectedQr(qr) }} aria-label={`Edit ${qr.title}`} title="Edit"><Icon name="edit" size={17} /></button><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-red-600 hover:bg-red-50" onClick={() => deleteQrCode(qr)} aria-label={`Delete ${qr.title}`} title="Delete"><Icon name="trash" size={17} /></button></div>
                       </div>)}
                       {!filteredQrCodes.length && <p className="py-3 text-sm text-slate-500">No QR codes match this search.</p>}
                     </div>
@@ -1801,7 +1918,7 @@ export default function OwnerDashboard() {
                     <p className="mt-3 max-w-lg break-all text-sm text-slate-500">{selectedQr.content}</p>
                     <div className="mt-5 flex flex-wrap justify-center gap-3">
                       <a className="btn-primary" href={qrImage} download={`tallygo-${selectedQr.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-qr.png`}><Icon name="download" /> Download QR</a>
-                      <button type="button" className="btn-secondary" onClick={shareQrCode}>Share QR</button>
+                      <button type="button" className="grid h-11 w-11 place-items-center rounded-control border border-slate-200 text-cobalt hover:bg-cobalt/10" onClick={shareQrCode} aria-label="Share QR code" title="Share QR"><Icon name="share" size={19} /></button>
                     </div>
                   </> : <div><span className="mx-auto grid h-14 w-14 place-items-center rounded-control bg-slate-100 text-slate-400"><Icon name="qr" size={26} /></span><p className="mt-4 font-semibold text-obsidian">Select a QR code to preview</p><p className="mt-1 text-sm text-slate-500">Download a clear image for your counter or entrance.</p></div>}
                 </div>
@@ -1837,7 +1954,7 @@ export default function OwnerDashboard() {
                   />
                 </div>
                 <p className="mt-2 text-xs text-slate-500">{filteredPayrollRows.length} matching worker payroll records</p>
-                <div className="mt-5 space-y-3 md:hidden">
+                <div className="mt-5 space-y-3 lg:hidden">
                   {pagedPayrollRows.map((row) => (
                     <article className="rounded-control border border-slate-200 p-4" key={row.worker.id}>
                       <div className="flex items-start justify-between gap-3">
@@ -1853,21 +1970,21 @@ export default function OwnerDashboard() {
                         <p className="text-slate-600">Overtime <strong className="text-obsidian">{formatDuration(row.overtimeMinutes)}</strong></p>
                       </div>
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <button type="button" className="btn-secondary min-h-9 px-3 text-xs" disabled={slipBusyWorker === row.worker.id} onClick={() => downloadSalarySlip(row)}>PDF slip</button>
-                        <button type="button" className="btn-secondary min-h-9 px-3 text-xs" disabled={slipBusyWorker === row.worker.id} onClick={() => shareSalarySlip(row)}>Share PDF</button>
-                        <button type="button" className="btn-secondary min-h-9 px-3 text-xs" onClick={() => openWorkerWhatsApp(row)}>WhatsApp chat</button>
+                        <button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-slate-200 text-cobalt hover:bg-cobalt/10" disabled={slipBusyWorker === row.worker.id} onClick={() => downloadSalarySlip(row)} aria-label="Download PDF slip" title="Download PDF"><Icon name="pdf" size={18} /></button>
+                        <button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-slate-200 text-cobalt hover:bg-cobalt/10" disabled={slipBusyWorker === row.worker.id} onClick={() => shareSalarySlip(row)} aria-label="Share PDF" title="Share PDF"><Icon name="share" size={18} /></button>
+                        <button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-slate-200 text-emerald-700 hover:bg-emerald-50" onClick={() => openWorkerWhatsApp(row)} aria-label="Open WhatsApp" title="WhatsApp"><Icon name="whatsapp" size={21} /></button>
                       </div>
                     </article>
                   ))}
                   {!filteredPayrollRows.length && <p className="rounded-control bg-slate-50 p-5 text-sm text-slate-500">No worker payroll matches these filters.</p>}
                 </div>
-                <div className="mt-5 hidden overflow-x-auto md:block">
-                  <table className="w-full text-left text-sm">
+                <div className="mt-5 hidden overflow-x-auto lg:block">
+                  <table className="min-w-[1400px] w-full whitespace-nowrap text-left text-sm">
                     <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-4">Worker</th><th className="p-4">Present / half</th><th className="p-4">Paid holidays</th><th className="p-4">Worked</th><th className="p-4">Early going</th><th className="p-4">Gross earned</th><th className="p-4">OT / pay</th><th className="p-4">Carry forward</th><th className="p-4">Advances</th><th className="p-4">Salary paid</th><th className="p-4">Net pending</th><th className="p-4">Slip / share</th></tr></thead>
                     <tbody>{pagedPayrollRows.map((row) => (
                       <tr className="border-t border-slate-100" key={row.worker.id}>
-                        <td className="p-4 font-semibold">{row.worker.name}{row.autoClockOutCount > 0 && <p className="text-xs text-amber-800">{row.autoClockOutCount} missed clock-out</p>}</td><td className="p-4">{row.presentDays} / {row.halfDays}</td><td className="p-4">{row.paidHolidays}</td><td className="p-4">{formatDuration(row.workedMinutes)}</td><td className="p-4">{row.earlyGoingCount} · {formatDuration(row.earlyLeaveMinutes)}</td><td className="p-4">{formatMoney(row.grossEarnings)}</td><td className="p-4">{formatDuration(row.overtimeMinutes)} · {formatMoney(row.overtime)}</td><td className="p-4">{formatMoney(row.carryForward)}</td><td className="p-4">{formatMoney(row.totalAdvances)}</td><td className="p-4">{formatMoney(row.salaryPaid)}</td><td className="p-4 font-bold">{formatMoney(row.net)}</td>
-                        <td className="p-4"><div className="flex min-w-48 flex-wrap gap-2"><button type="button" className="font-semibold text-cobalt" disabled={slipBusyWorker === row.worker.id} onClick={() => downloadSalarySlip(row)}>PDF</button><button type="button" className="font-semibold text-cobalt" disabled={slipBusyWorker === row.worker.id} onClick={() => shareSalarySlip(row)}>Share</button><button type="button" className="font-semibold text-emerald-700" onClick={() => openWorkerWhatsApp(row)}>WhatsApp</button></div></td>
+                        <td className="p-4 font-semibold">{row.worker.name}{row.autoClockOutCount > 0 && <span className="ml-2 text-xs font-normal text-amber-800">{row.autoClockOutCount} missed clock-out</span>}</td><td className="p-4">{row.presentDays} / {row.halfDays}</td><td className="p-4">{row.paidHolidays}</td><td className="p-4">{formatDuration(row.workedMinutes)}</td><td className="p-4">{row.earlyGoingCount} · {formatDuration(row.earlyLeaveMinutes)}</td><td className="p-4">{formatMoney(row.grossEarnings)}</td><td className="p-4">{formatDuration(row.overtimeMinutes)} · {formatMoney(row.overtime)}</td><td className="p-4">{formatMoney(row.carryForward)}</td><td className="p-4">{formatMoney(row.totalAdvances)}</td><td className="p-4">{formatMoney(row.salaryPaid)}</td><td className="p-4 font-bold">{formatMoney(row.net)}</td>
+                        <td className="p-4"><div className="flex min-w-32 gap-1"><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-cobalt hover:bg-cobalt/10" disabled={slipBusyWorker === row.worker.id} onClick={() => downloadSalarySlip(row)} aria-label="Download PDF slip" title="Download PDF"><Icon name="pdf" size={17} /></button><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-cobalt hover:bg-cobalt/10" disabled={slipBusyWorker === row.worker.id} onClick={() => shareSalarySlip(row)} aria-label="Share PDF" title="Share PDF"><Icon name="share" size={17} /></button><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-emerald-700 hover:bg-emerald-50" onClick={() => openWorkerWhatsApp(row)} aria-label="Open WhatsApp" title="WhatsApp"><Icon name="whatsapp" size={21} /></button></div></td>
                       </tr>
                     ))}</tbody>
                   </table>
@@ -1876,17 +1993,47 @@ export default function OwnerDashboard() {
                 <ListPagination page={payrollPage} pageSize={listPageSize} total={filteredPayrollRows.length} onPageChange={setPayrollPage} label="worker payroll records" />
               </div>
             )}
-          </>
-        )}
+        </>
       </section>
+      {dashboardPopup && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-obsidian/45 p-3 backdrop-blur-sm sm:p-6" role="dialog" aria-modal="true" aria-label={dashboardPopupTitles[dashboardPopup]}>
+          <button type="button" className="absolute inset-0 cursor-default" aria-label="Close details" onClick={() => setDashboardPopup(null)} />
+          <div className="owner-dashboard-popup dashboard-popup-panel relative w-full max-w-2xl overflow-hidden rounded-card border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+              <div className="min-w-0 pr-2">
+                <h3 className="break-words font-heading text-lg font-bold text-obsidian">{dashboardPopupTitles[dashboardPopup]}</h3>
+                <p className="mt-1 text-xs text-slate-500">{dashboardPopupRows.length} record{dashboardPopupRows.length === 1 ? '' : 's'}</p>
+              </div>
+              <button type="button" className="grid h-10 w-10 place-items-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-obsidian" onClick={() => setDashboardPopup(null)} aria-label="Close" title="Close"><Icon name="close" size={20} /></button>
+            </div>
+            <div className="max-h-[60vh] overflow-y-auto px-5">
+              {paginateItems(dashboardPopupRows, dashboardPopupPage, listPageSize).map((row) => (
+                <div key={row.id} className="flex items-start justify-between gap-4 border-b border-slate-100 py-4">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-obsidian">{row.primary}</p>
+                    <p className="mt-1 break-words text-xs text-slate-500">{row.secondary}</p>
+                  </div>
+                  <span className="max-w-[42%] break-words rounded-full bg-slate-100 px-3 py-1.5 text-right text-xs font-bold text-slate-700">{row.value}</span>
+                </div>
+              ))}
+              {!dashboardPopupRows.length && <p className="py-10 text-center text-sm text-slate-500">No records found.</p>}
+            </div>
+            {dashboardPopupRows.length > listPageSize && (
+              <div className="px-5 pb-4">
+                <ListPagination page={dashboardPopupPage} pageSize={listPageSize} total={dashboardPopupRows.length} onPageChange={setDashboardPopupPage} label="records" />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       </div>
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur lg:hidden" aria-label="Mobile navigation">
         {tabs.filter(([id]) => ['dashboard', 'attendance', 'workers'].includes(id)).map(([id, label, icon]) => (
-          <button type="button" key={id} onClick={() => setTab(id)} className={`flex min-h-14 flex-col items-center justify-center gap-1 text-[11px] font-semibold ${tab === id ? 'text-cobalt' : 'text-slate-500'}`}>
+          <button type="button" key={id} onClick={() => setTab(id)} className={`flex min-h-14 flex-col items-center justify-center gap-1 text-xs font-semibold max-[320px]:text-[10px] ${tab === id ? 'text-cobalt' : 'text-slate-500'}`}>
             <Icon name={icon} size={19} />{label}
           </button>
         ))}
-        <button type="button" onClick={() => setMoreOpen(true)} className="flex min-h-14 flex-col items-center justify-center gap-1 text-[11px] font-semibold text-slate-500">
+        <button type="button" onClick={() => setMoreOpen(true)} className="flex min-h-14 flex-col items-center justify-center gap-1 text-xs font-semibold text-slate-500 max-[320px]:text-[10px]">
           <span className="text-xl leading-none" aria-hidden="true">···</span>More
         </button>
       </nav>
