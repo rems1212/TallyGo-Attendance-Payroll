@@ -12,6 +12,7 @@ export default function SelectField({
 }) {
   const [open, setOpen] = useState(false)
   const [openUp, setOpenUp] = useState(false)
+  const [listboxMaxHeight, setListboxMaxHeight] = useState(256)
   const rootRef = useRef(null)
   const options = useMemo(() => Children.toArray(children)
     .filter((child) => isValidElement(child) && child.type === 'option')
@@ -37,6 +38,14 @@ export default function SelectField({
     const listbox = root.querySelector('[role="listbox"]')
     if (!listbox) return
 
+    const scrollAncestors = []
+    for (let ancestor = root.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      const style = window.getComputedStyle(ancestor)
+      if (['auto', 'scroll', 'hidden', 'clip'].includes(style.overflowY)) {
+        scrollAncestors.push(ancestor)
+      }
+    }
+
     function updatePlacement() {
       let boundaryTop = 0
       let boundaryBottom = window.innerHeight
@@ -48,22 +57,43 @@ export default function SelectField({
           boundaryBottom = Math.min(boundaryBottom, bounds.bottom)
         }
       }
-      const mobileNav = document.querySelector('nav[aria-label="Mobile navigation"]')
-      if (mobileNav && window.getComputedStyle(mobileNav).display !== 'none') {
-        boundaryBottom = Math.min(boundaryBottom, mobileNav.getBoundingClientRect().top)
+      const stickyHeader = document.querySelector('.owner-dashboard-header')
+      if (stickyHeader && window.getComputedStyle(stickyHeader).display !== 'none') {
+        const bounds = stickyHeader.getBoundingClientRect()
+        if (bounds.bottom > boundaryTop && bounds.top < boundaryBottom) {
+          boundaryTop = Math.max(boundaryTop, bounds.bottom)
+        }
+      }
+      for (const mobileNav of document.querySelectorAll('nav[aria-label="Mobile navigation"], nav[aria-label="Worker dashboard"]')) {
+        if (window.getComputedStyle(mobileNav).display !== 'none') {
+          boundaryBottom = Math.min(boundaryBottom, mobileNav.getBoundingClientRect().top)
+        }
       }
 
       const rootBounds = root.getBoundingClientRect()
-      const listHeight = listbox.getBoundingClientRect().height
-      const spaceBelow = boundaryBottom - rootBounds.bottom - 8
-      const spaceAbove = rootBounds.top - boundaryTop - 8
-      setOpenUp(listHeight > spaceBelow && spaceAbove > spaceBelow)
+      if (rootBounds.top < boundaryTop || rootBounds.bottom > boundaryBottom) {
+        setOpen(false)
+        return
+      }
+      const listHeight = listbox.scrollHeight
+      const spaceBelow = Math.max(0, boundaryBottom - rootBounds.bottom - 8)
+      const spaceAbove = Math.max(0, rootBounds.top - boundaryTop - 8)
+      const shouldOpenUp = listHeight > spaceBelow && spaceAbove > spaceBelow
+      const availableHeight = shouldOpenUp ? spaceAbove : spaceBelow
+      setOpenUp(shouldOpenUp)
+      setListboxMaxHeight(Math.min(256, Math.floor(availableHeight)))
     }
 
     updatePlacement()
     window.addEventListener('resize', updatePlacement)
-    return () => window.removeEventListener('resize', updatePlacement)
-  }, [open, options.length])
+    window.addEventListener('scroll', updatePlacement, true)
+    scrollAncestors.forEach((ancestor) => ancestor.addEventListener('scroll', updatePlacement))
+    return () => {
+      window.removeEventListener('resize', updatePlacement)
+      window.removeEventListener('scroll', updatePlacement, true)
+      scrollAncestors.forEach((ancestor) => ancestor.removeEventListener('scroll', updatePlacement))
+    }
+  }, [open, options.length, setOpen])
 
   function choose(option) {
     if (option.disabled) return
@@ -93,7 +123,7 @@ export default function SelectField({
         <Icon name="chevronDown" size={17} className={`shrink-0 text-slate-500 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className={`absolute inset-x-0 z-[80] max-h-64 overflow-y-auto rounded-card border border-white/70 bg-[var(--neu-surface)] p-2 shadow-[8px_8px_18px_rgba(158,170,188,0.65),-8px_-8px_18px_#fff] ${openUp ? 'bottom-full mb-2' : 'top-full mt-2'}`} role="listbox" aria-label={ariaLabel || 'Options'}>
+        <div style={{ maxHeight: `${listboxMaxHeight}px` }} className={`absolute inset-x-0 z-[80] max-h-64 overflow-y-auto rounded-card border border-white/70 bg-[var(--neu-surface)] p-2 shadow-[8px_8px_18px_rgba(158,170,188,0.65),-8px_-8px_18px_#fff] ${openUp ? 'bottom-full mb-2' : 'top-full mt-2'}`} role="listbox" aria-label={ariaLabel || 'Options'}>
           {options.map((option) => {
             const isSelected = option.value === selected?.value
             return (

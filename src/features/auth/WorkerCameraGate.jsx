@@ -225,14 +225,14 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
   }
 
   return (
-    <main className="min-h-screen bg-canvas p-4 sm:p-8">
+    <main className="worker-camera-page min-h-screen bg-canvas p-4 sm:p-8">
       <section className="mx-auto max-w-xl rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-6">
         <div className="mb-5">
           <p className="text-xs font-semibold text-slate-500">{isClockOut ? 'Clock out at' : 'Clock in at'}</p>
           <h1 className="mt-1 font-heading text-xl font-bold text-obsidian">{worker.shop_name}</h1>
           {isClockOut && <p className="mt-1 text-xs text-slate-500">Clock-out location is recorded for the attendance log; no distance limit applies.</p>}
         </div>
-        <video ref={videoRef} muted playsInline className="h-[min(70vh,640px)] min-h-[360px] max-h-[640px] w-full rounded-control bg-obsidian object-contain" />
+        <video ref={videoRef} muted playsInline className="h-[min(55dvh,640px)] min-h-[240px] max-h-[640px] w-full rounded-control bg-obsidian object-contain sm:h-[min(70vh,640px)] sm:min-h-[360px]" />
         {error && (
           <p role="alert" className="mt-4 rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}

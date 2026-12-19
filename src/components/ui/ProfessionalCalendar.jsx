@@ -6,12 +6,22 @@ import { getIndiaDate } from '../../utils/date'
 const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const longMonthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
-function usePopoverPlacement(open, rootRef, popoverRef) {
+function usePopoverPlacement(open, rootRef, popoverRef, setOpen) {
   const [openAbove, setOpenAbove] = useState(false)
-  const [popoverGap, setPopoverGap] = useState(8)
+  const [popoverMaxHeight, setPopoverMaxHeight] = useState(0)
+  const [popoverConstrained, setPopoverConstrained] = useState(false)
+  const [horizontalOffset, setHorizontalOffset] = useState(0)
 
   useLayoutEffect(() => {
     if (!open || !rootRef.current || !popoverRef.current) return
+
+    const scrollAncestors = []
+    for (let ancestor = rootRef.current.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      const style = window.getComputedStyle(ancestor)
+      if (['auto', 'scroll', 'hidden', 'clip'].includes(style.overflowY)) {
+        scrollAncestors.push(ancestor)
+      }
+    }
 
     function updatePlacement() {
       let boundaryTop = 0
@@ -24,26 +34,56 @@ function usePopoverPlacement(open, rootRef, popoverRef) {
           boundaryBottom = Math.min(boundaryBottom, bounds.bottom)
         }
       }
-      const mobileNav = document.querySelector('nav[aria-label="Mobile navigation"]')
-      if (mobileNav && window.getComputedStyle(mobileNav).display !== 'none') {
-        boundaryBottom = Math.min(boundaryBottom, mobileNav.getBoundingClientRect().top)
+      const stickyHeader = document.querySelector('.owner-dashboard-header')
+      if (stickyHeader && window.getComputedStyle(stickyHeader).display !== 'none') {
+        const bounds = stickyHeader.getBoundingClientRect()
+        if (bounds.bottom > boundaryTop && bounds.top < boundaryBottom) {
+          boundaryTop = Math.max(boundaryTop, bounds.bottom)
+        }
+      }
+      for (const mobileNav of document.querySelectorAll('nav[aria-label="Mobile navigation"], nav[aria-label="Worker dashboard"]')) {
+        if (window.getComputedStyle(mobileNav).display !== 'none') {
+          boundaryBottom = Math.min(boundaryBottom, mobileNav.getBoundingClientRect().top)
+        }
       }
 
       const rootBounds = rootRef.current.getBoundingClientRect()
-      const popoverHeight = popoverRef.current.getBoundingClientRect().height
-      const spaceBelow = boundaryBottom - rootBounds.bottom - 8
-      const spaceAbove = rootBounds.top - boundaryTop - 8
+      if (rootBounds.top < boundaryTop || rootBounds.bottom > boundaryBottom) {
+        setOpen(false)
+        return
+      }
+      const popoverHeight = popoverRef.current.classList.contains('date-time-popover')
+        ? popoverRef.current.scrollHeight
+        : popoverRef.current.getBoundingClientRect().height
+      const popoverWidth = popoverRef.current.getBoundingClientRect().width
+      const spaceBelow = Math.max(0, boundaryBottom - rootBounds.bottom - 8)
+      const spaceAbove = Math.max(0, rootBounds.top - boundaryTop - 8)
       const shouldOpenAbove = popoverHeight > spaceBelow && spaceAbove > spaceBelow
+      const availableHeight = shouldOpenAbove ? spaceAbove : spaceBelow
       setOpenAbove(shouldOpenAbove)
-      setPopoverGap(shouldOpenAbove ? Math.max(0, Math.min(8, rootBounds.top - boundaryTop - popoverHeight)) : 8)
+      setPopoverMaxHeight(Math.floor(availableHeight))
+      setPopoverConstrained(popoverHeight > availableHeight)
+      if (window.matchMedia('(max-width: 1023px)').matches) {
+        const viewportWidth = document.documentElement.clientWidth
+        const left = Math.min(Math.max(rootBounds.left, 8), Math.max(8, viewportWidth - popoverWidth - 8))
+        setHorizontalOffset(left - rootBounds.left)
+      } else {
+        setHorizontalOffset(0)
+      }
     }
 
     updatePlacement()
     window.addEventListener('resize', updatePlacement)
-    return () => window.removeEventListener('resize', updatePlacement)
-  }, [open, rootRef, popoverRef])
+    window.addEventListener('scroll', updatePlacement, true)
+    scrollAncestors.forEach((ancestor) => ancestor.addEventListener('scroll', updatePlacement))
+    return () => {
+      window.removeEventListener('resize', updatePlacement)
+      window.removeEventListener('scroll', updatePlacement, true)
+      scrollAncestors.forEach((ancestor) => ancestor.removeEventListener('scroll', updatePlacement))
+    }
+  }, [open, rootRef, popoverRef, setOpen])
 
-  return { openAbove, popoverGap }
+  return { openAbove, popoverGap: 8, popoverMaxHeight, popoverConstrained, horizontalOffset }
 }
 
 function monthLabel(value) {
@@ -63,7 +103,7 @@ export function MonthPicker({ value, max, min, onChange, label = 'Month', classN
   const [viewYear, setViewYear] = useState(Number((value || max || getIndiaDate().slice(0, 7)).slice(0, 4)))
   const rootRef = useRef(null)
   const popoverRef = useRef(null)
-  const { openAbove, popoverGap } = usePopoverPlacement(open, rootRef, popoverRef)
+  const { openAbove, popoverGap, popoverMaxHeight, horizontalOffset } = usePopoverPlacement(open, rootRef, popoverRef, setOpen)
 
   useEffect(() => {
     function close(event) {
@@ -83,7 +123,7 @@ export function MonthPicker({ value, max, min, onChange, label = 'Month', classN
         <span className="min-w-0 truncate">{monthLabel(value)}</span><Icon name="calendar" size={18} className="shrink-0" />
       </button>
       {open && (
-        <div ref={popoverRef} style={{ '--calendar-popover-gap': `${popoverGap}px` }} className={`calendar-popover rounded-card border border-slate-200 bg-white p-3 shadow-2xl sm:p-4 ${openAbove ? 'calendar-popover-above' : ''}`}>
+        <div ref={popoverRef} style={{ '--calendar-popover-gap': `${popoverGap}px`, '--calendar-horizontal-offset': `${horizontalOffset}px`, '--calendar-max-height': `${popoverMaxHeight}px` }} className={`calendar-popover rounded-card border border-slate-200 bg-white p-3 shadow-2xl sm:p-4 ${openAbove ? 'calendar-popover-above' : ''}`}>
           <div className="mb-3 flex items-center justify-between">
             <button type="button" className="grid h-9 w-9 place-items-center rounded-full hover:bg-slate-100" onClick={() => setViewYear((year) => year - 1)} disabled={minYear !== null && viewYear <= minYear} aria-label="Previous year">‹</button>
             <strong className="text-sm text-obsidian">{viewYear}</strong>
@@ -115,7 +155,7 @@ export function DatePicker({ value, max, min, onChange, label = 'Date', classNam
   const [view, setView] = useState(initial.slice(0, 7))
   const rootRef = useRef(null)
   const popoverRef = useRef(null)
-  const { openAbove, popoverGap } = usePopoverPlacement(open, rootRef, popoverRef)
+  const { openAbove, popoverGap, popoverMaxHeight, horizontalOffset } = usePopoverPlacement(open, rootRef, popoverRef, setOpen)
 
   useEffect(() => {
     function close(event) {
@@ -140,14 +180,14 @@ export function DatePicker({ value, max, min, onChange, label = 'Date', classNam
         <span className="min-w-0 truncate">{dateLabel(value)}</span><Icon name="calendar" size={18} className="shrink-0" />
       </button>
       {open && (
-        <div ref={popoverRef} style={{ '--calendar-popover-gap': `${popoverGap}px` }} className={`calendar-popover rounded-card border border-slate-200 bg-white p-3 shadow-2xl sm:p-4 ${openAbove ? 'calendar-popover-above' : ''}`}>
+        <div ref={popoverRef} style={{ '--calendar-popover-gap': `${popoverGap}px`, '--calendar-horizontal-offset': `${horizontalOffset}px`, '--calendar-max-height': `${popoverMaxHeight}px` }} className={`calendar-popover rounded-card border border-slate-200 bg-white p-3 shadow-2xl sm:p-4 ${openAbove ? 'calendar-popover-above' : ''}`}>
           <div className="mb-3 flex items-center justify-between">
             <button type="button" className="grid h-9 w-9 place-items-center rounded-full hover:bg-slate-100" onClick={() => changeMonth(-1)} aria-label="Previous month">‹</button>
             <strong className="text-sm text-obsidian">{new Date(year, month - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' })}</strong>
             <button type="button" className="grid h-9 w-9 place-items-center rounded-full hover:bg-slate-100" onClick={() => changeMonth(1)} aria-label="Next month" disabled={Boolean(max && view >= max.slice(0, 7))}>›</button>
           </div>
           <div className="grid grid-cols-7 gap-1 text-center">
-            {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((day) => <span key={day} className="py-1 text-[10px] font-bold uppercase text-slate-400">{day}</span>)}
+            {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((day) => <span key={day} className="py-1 text-[11px] font-bold uppercase text-slate-400">{day}</span>)}
             {Array.from({ length: firstDay }, (_, index) => <span key={`blank-${index}`} />)}
             {Array.from({ length: daysInMonth }, (_, index) => {
               const day = index + 1
@@ -293,7 +333,7 @@ export function DateTimePicker({ value, baseDate, onChange, label, className = '
   const [draft, setDraft] = useState({ date: '', time: '' })
   const rootRef = useRef(null)
   const popoverRef = useRef(null)
-  const { openAbove, popoverGap } = usePopoverPlacement(open, rootRef, popoverRef)
+  const { openAbove, popoverGap, popoverMaxHeight, popoverConstrained, horizontalOffset } = usePopoverPlacement(open, rootRef, popoverRef, setOpen)
 
   useEffect(() => {
     function close(event) {
@@ -334,7 +374,7 @@ export function DateTimePicker({ value, baseDate, onChange, label, className = '
         <span className="truncate">{displayValue}</span><Icon name="calendar" size={18} />
       </button>
       {open && (
-        <div ref={popoverRef} style={{ '--calendar-popover-gap': `${popoverGap}px` }} className={`calendar-popover calendar-popover-wide date-time-popover rounded-card border border-slate-200 bg-white p-3 shadow-2xl sm:p-4 ${openAbove ? 'calendar-popover-above' : ''}`}>
+        <div ref={popoverRef} style={{ '--calendar-popover-gap': `${popoverGap}px`, '--calendar-horizontal-offset': `${horizontalOffset}px`, '--calendar-max-height': `${popoverMaxHeight}px` }} className={`calendar-popover calendar-popover-wide date-time-popover rounded-card border border-slate-200 bg-white p-3 shadow-2xl sm:p-4 ${popoverConstrained ? 'date-time-popover-constrained' : ''} ${openAbove ? 'calendar-popover-above' : ''}`}>
           <DatePicker label="Date" value={draft.date || baseDate || ''} onChange={changeDate} />
           <TimePicker className="mt-4" label="Time" value={draft.time} onChange={changeTime} />
           <button type="button" className="btn-secondary mt-4 min-h-9 w-full px-3 py-1 text-xs" onClick={() => setOpen(false)}>Done</button>

@@ -146,6 +146,13 @@ export default function OwnerAuth({ mode }) {
         >
           {isSignup ? 'Already registered? Login' : 'New owner? Create workspace'}
         </button>
+        <button
+          className="block w-full text-center text-sm font-semibold text-slate-600 transition hover:text-obsidian"
+          type="button"
+          onClick={() => navigate('/')}
+        >
+          Go To Back
+        </button>
       </section>
     </main>
   )

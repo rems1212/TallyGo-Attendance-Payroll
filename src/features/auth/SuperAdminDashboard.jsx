@@ -73,7 +73,7 @@ export default function SuperAdminDashboard() {
   }
 
   return (
-    <main className="flex h-screen flex-col overflow-hidden bg-canvas">
+    <main className="super-admin-dashboard-shell flex h-screen flex-col overflow-hidden bg-canvas">
       <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-4">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
           <div className="flex items-center gap-4">

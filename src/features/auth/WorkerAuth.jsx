@@ -112,6 +112,13 @@ export default function WorkerAuth() {
           <button className="btn-primary w-full" type="submit" disabled={submitting}>
             {submitting ? 'Checking PIN...' : 'Continue'}
           </button>
+          <button
+            type="button"
+            className="block w-full text-center text-sm font-semibold text-slate-600 transition hover:text-obsidian"
+            onClick={() => navigate('/')}
+          >
+            Go To Back
+          </button>
         </form>
       </section>
     </main>

@@ -131,7 +131,21 @@ export default function OwnerDashboard() {
   const periodDate = new Date(year, month - 1, 1)
   const monthLabel = periodDate.toLocaleString('en-IN', { month: 'long', year: 'numeric' })
   const [moreOpen, setMoreOpen] = useState(false)
+  const [moreMounted, setMoreMounted] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  useEffect(() => {
+    if (!moreMounted || moreOpen) return undefined
+
+    const closeDuration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 560
+    const timeout = window.setTimeout(() => setMoreMounted(false), closeDuration)
+    return () => window.clearTimeout(timeout)
+  }, [moreMounted, moreOpen])
+
+  function openMoreMenu() {
+    setMoreMounted(true)
+    setMoreOpen(true)
+  }
+
   const [workers, setWorkers] = useState([])
   const [attendance, setAttendance] = useState([])
   const [todayAttendanceData, setTodayAttendanceData] = useState([])
@@ -1297,11 +1311,15 @@ export default function OwnerDashboard() {
   return (
     <main className="owner-dashboard-shell flex h-screen flex-col overflow-hidden bg-canvas">
       <div className="flex min-h-0 w-full flex-1 overflow-hidden">
-        {moreOpen && <button className="fixed inset-0 z-40 bg-obsidian/35 lg:hidden" aria-label="Close navigation" onClick={() => setMoreOpen(false)} />}
-        <aside className={`${moreOpen ? 'fixed inset-y-0 left-0 z-[60] block w-[min(18rem,calc(100vw-1rem))] shadow-2xl' : 'hidden'} fixed inset-y-0 left-0 bg-[var(--sidebar-surface)] shadow-[8px_0_30px_rgba(27,52,111,0.06)] transition-[width] lg:z-40 lg:block lg:h-screen ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-60'}`}>
+        {moreMounted && <button className={`mobile-sidebar-backdrop fixed inset-0 z-40 bg-obsidian/35 lg:hidden ${moreOpen ? 'is-open' : 'is-closing'}`} aria-label="Close navigation" onClick={() => setMoreOpen(false)} />}
+        <aside
+          inert={moreMounted && !moreOpen}
+          aria-hidden={moreMounted && !moreOpen ? true : undefined}
+          className={`${moreMounted ? 'fixed inset-y-0 left-0 z-[60] block w-[min(15rem,calc(100vw-1rem))] shadow-2xl' : 'hidden'} mobile-sidebar-panel fixed inset-y-0 left-0 bg-[var(--sidebar-surface)] shadow-[8px_0_30px_rgba(27,52,111,0.06)] transition-[width] lg:z-40 lg:block lg:h-screen ${moreOpen ? 'is-open' : 'is-closing'} ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-60'}`}
+        >
           <div className="flex h-full flex-col overflow-y-auto px-3 pb-3">
-            <div className="relative -mr-3 mb-4 flex min-h-14 items-center justify-center px-2 py-3">
-              <div className={`relative flex min-w-0 flex-1 translate-y-1 items-center justify-center ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+            <div className="relative mb-4 flex min-h-14 items-center justify-center px-2 py-3">
+              <div className={`relative flex min-w-0 flex-1 items-center justify-center pr-9 lg:pr-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
                 <h1 className="w-full truncate text-center font-heading text-base font-bold text-obsidian">{shop.shop_name || 'Your Workspace'}</h1>
                 <svg className="owner-sidebar-underline" viewBox="0 0 120 20" fill="none" aria-hidden="true">
                   <path className="owner-sidebar-underline-path" d="M3 10C31 3 88 3 117 10" pathLength="100" />
@@ -1311,7 +1329,7 @@ export default function OwnerDashboard() {
               <button type="button" className={`owner-sidebar-toggle absolute left-3 hidden h-9 w-9 shrink-0 place-items-center rounded-control text-slate-600 transition hover:bg-cobalt/10 hover:text-cobalt lg:grid ${sidebarCollapsed ? 'lg:left-1/2 lg:ml-[-24px]' : ''}`} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
                 <Icon name="sidebar" size={19} />
               </button>
-              <button type="button" className="absolute right-0 grid h-9 w-9 shrink-0 place-items-center rounded-control text-slate-500 hover:bg-slate-100 lg:hidden" onClick={() => setMoreOpen(false)} aria-label="Close navigation" title="Close"><Icon name="close" size={18} /></button>
+              <button type="button" className="mobile-sidebar-close absolute right-2 grid h-9 w-9 shrink-0 place-items-center rounded-full lg:hidden" onClick={() => setMoreOpen(false)} aria-label="Close navigation" title="Close"><Icon name="close" size={18} /></button>
             </div>
             <div className="relative">
               <span
@@ -1320,13 +1338,14 @@ export default function OwnerDashboard() {
                 style={{ transform: `translateY(${Math.max(tabs.findIndex(([id]) => id === tab), 0) * 48}px)` }}
               />
               <nav className="space-y-1" aria-label="Owner sections">
-                {tabs.map(([id, label, icon]) => (
+                {tabs.map(([id, label, icon], index) => (
                   <button
                     type="button"
                     key={id}
                     onClick={() => { setTab(id); setMoreOpen(false) }}
                     title={sidebarCollapsed ? label : undefined}
                     aria-current={tab === id ? 'page' : undefined}
+                    style={{ '--item-index': index }}
                     className={`owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''} ${tab === id ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
                   >
                     <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-current transition-all duration-300 ${tab === id ? 'owner-sidebar-icon-active bg-cobalt text-white' : ''}`}>
@@ -1527,7 +1546,7 @@ export default function OwnerDashboard() {
                         <div className="mt-3 flex flex-wrap gap-2">
                           <button type="button" className="btn-secondary min-h-9 px-3 text-xs" onClick={() => setSelectedWorker(worker)}>View</button>
                           <button type="button" className="btn-secondary min-h-9 px-3 text-xs" onClick={() => editWorker(worker)}>Edit</button>
-                          {worker.is_active && <button type="button" className="min-h-9 rounded-control border border-red-200 px-3 text-xs font-bold text-red-600 hover:bg-red-50" onClick={() => deactivateWorker(worker)}>Remove</button>}
+                          {worker.is_active && <button type="button" className="destructive-action min-h-9 px-3 text-xs" onClick={() => deactivateWorker(worker)}>Remove</button>}
                         </div>
                       </article>
                     ))}
@@ -1940,7 +1959,7 @@ export default function OwnerDashboard() {
               <div className="rounded-card border border-slate-200 bg-white p-5 shadow-card">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div><h2 className="font-heading text-lg font-bold text-obsidian">{monthLabel} payroll & ledger</h2><p className="mt-1 text-sm text-slate-600">Salary: {shop.salary_basis === 'actual' ? 'Actual month days' : 'Fixed 30 days'} · {Number(shop.shift_hours || 8)} shift hours</p><p className="mt-1 text-xs text-slate-500">OT / minute = monthly salary ÷ salary divisor ÷ shift hours ÷ 60. Payouts reduce the running balance on their payout date; prior unpaid balance carries forward.</p><p className="mt-1 text-xs text-slate-500">WhatsApp opens a direct chat with the balance summary. Share PDF uses the device share sheet where available; otherwise download the PDF to attach manually.</p></div>
-                  <button type="button" className="btn-primary" onClick={downloadPayrollCsv}><Icon name="download" /> Download CSV</button>
+                  <button type="button" className="btn-primary payroll-csv-button" onClick={downloadPayrollCsv}><Icon name="download" /> Download CSV</button>
                 </div>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   <label className="field-label">Search workers
@@ -1956,19 +1975,26 @@ export default function OwnerDashboard() {
                 <p className="mt-2 text-xs text-slate-500">{filteredPayrollRows.length} matching worker payroll records</p>
                 <div className="mt-5 space-y-3 lg:hidden">
                   {pagedPayrollRows.map((row) => (
-                    <article className="rounded-control border border-slate-200 p-4" key={row.worker.id}>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0"><p className="truncate font-bold text-obsidian">{row.worker.name}</p><p className="mt-1 text-xs text-slate-500">{row.presentDays} present · {row.paidHolidays} paid holidays · {row.halfDays} half days</p></div>
-                        <div className="shrink-0 text-right"><p className="text-xs text-slate-500">Net pending</p><p className="font-bold text-obsidian">{formatMoney(row.net)}</p></div>
+                    <article className="payroll-worker-card rounded-control border border-slate-200 p-4" key={row.worker.id}>
+                      <div className="flex flex-col gap-2 min-[360px]:flex-row min-[360px]:items-start min-[360px]:justify-between">
+                        <div className="min-w-0"><p className="break-words font-bold text-obsidian">{row.worker.name}</p><p className="mt-1 text-xs text-slate-500">{row.presentDays} present · {row.paidHolidays} paid holidays · {row.halfDays} half days</p></div>
+                        <div className="flex min-w-0 items-center justify-between gap-2 min-[360px]:block min-[360px]:shrink-0 min-[360px]:text-right"><p className="text-[11px] text-slate-500 min-[360px]:text-xs">Net pending</p><p className="whitespace-nowrap text-xs font-bold text-obsidian min-[360px]:text-sm">{formatMoney(row.net)}</p></div>
                       </div>
-                      <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                        <p className="text-slate-600">Earned <strong className="text-obsidian">{formatMoney(row.grossEarnings)}</strong></p>
-                        <p className="text-slate-600">Carry-forward <strong className="text-obsidian">{formatMoney(row.carryForward)}</strong></p>
-                        <p className="text-slate-600">Advances <strong className="text-obsidian">{formatMoney(row.totalAdvances)}</strong></p>
-                        <p className="text-slate-600">Salary paid <strong className="text-obsidian">{formatMoney(row.salaryPaid)}</strong></p>
-                        <p className="text-slate-600">Worked <strong className="text-obsidian">{formatDuration(row.workedMinutes)}</strong></p>
-                        <p className="text-slate-600">Overtime <strong className="text-obsidian">{formatDuration(row.overtimeMinutes)}</strong></p>
-                      </div>
+                      <dl className="payroll-mobile-details mt-3 grid grid-cols-1 gap-x-3 gap-y-2 min-[250px]:grid-cols-2">
+                        {[
+                          ['Earned', formatMoney(row.grossEarnings)],
+                          ['Carry-forward', formatMoney(row.carryForward)],
+                          ['Advances', formatMoney(row.totalAdvances)],
+                          ['Salary paid', formatMoney(row.salaryPaid)],
+                          ['Worked', formatDuration(row.workedMinutes)],
+                          ['Overtime', formatDuration(row.overtimeMinutes)],
+                        ].map(([label, amount]) => (
+                          <div className="min-w-0" key={label}>
+                            <dt className="whitespace-nowrap text-[11px] leading-4 text-slate-500">{label}</dt>
+                            <dd className="mt-0.5 whitespace-nowrap text-[11px] font-semibold leading-4 tabular-nums text-obsidian">{amount}</dd>
+                          </div>
+                        ))}
+                      </dl>
                       <div className="mt-3 flex flex-wrap gap-2">
                         <button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-slate-200 text-cobalt hover:bg-cobalt/10" disabled={slipBusyWorker === row.worker.id} onClick={() => downloadSalarySlip(row)} aria-label="Download PDF slip" title="Download PDF"><Icon name="pdf" size={18} /></button>
                         <button type="button" className="grid h-9 w-9 place-items-center rounded-control border border-slate-200 text-cobalt hover:bg-cobalt/10" disabled={slipBusyWorker === row.worker.id} onClick={() => shareSalarySlip(row)} aria-label="Share PDF" title="Share PDF"><Icon name="share" size={18} /></button>
@@ -2027,14 +2053,21 @@ export default function OwnerDashboard() {
         </div>
       )}
       </div>
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur lg:hidden" aria-label="Mobile navigation">
+      <nav className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 bg-white/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur lg:hidden" aria-label="Mobile navigation">
+        <span
+          className="mobile-bottom-nav-indicator"
+          aria-hidden="true"
+          style={{ transform: `translateX(${moreOpen || !['dashboard', 'attendance', 'workers'].includes(tab) ? 300 : tab === 'dashboard' ? 0 : tab === 'attendance' ? 100 : 200}%)` }}
+        />
         {tabs.filter(([id]) => ['dashboard', 'attendance', 'workers'].includes(id)).map(([id, label, icon]) => (
-          <button type="button" key={id} onClick={() => setTab(id)} className={`flex min-h-14 flex-col items-center justify-center gap-1 text-xs font-semibold max-[320px]:text-[10px] ${tab === id ? 'text-cobalt' : 'text-slate-500'}`}>
-            <Icon name={icon} size={19} />{label}
+          <button type="button" key={id} onClick={() => { setTab(id); setMoreOpen(false) }} className={`mobile-bottom-nav-item relative z-[1] flex min-h-14 flex-col items-center justify-center gap-1 text-xs font-semibold max-[320px]:text-[10px] ${tab === id ? 'mobile-bottom-nav-active text-cobalt' : 'text-slate-500'}`}>
+            <span className="mobile-bottom-nav-icon grid h-8 w-8 place-items-center rounded-full"><Icon name={icon} size={18} /></span>
+            <span className="mobile-bottom-nav-label">{label}</span>
           </button>
         ))}
-        <button type="button" onClick={() => setMoreOpen(true)} className="flex min-h-14 flex-col items-center justify-center gap-1 text-xs font-semibold text-slate-500 max-[320px]:text-[10px]">
-          <span className="text-xl leading-none" aria-hidden="true">···</span>More
+        <button type="button" onClick={openMoreMenu} className={`mobile-bottom-nav-item relative z-[1] flex min-h-14 flex-col items-center justify-center gap-1 text-xs font-semibold max-[320px]:text-[10px] ${moreOpen || !['dashboard', 'attendance', 'workers'].includes(tab) ? 'mobile-bottom-nav-active text-cobalt' : 'text-slate-500'}`}>
+          <span className="mobile-bottom-nav-icon grid h-8 w-8 place-items-center rounded-full text-xl leading-none" aria-hidden="true">···</span>
+          <span className="mobile-bottom-nav-label">More</span>
         </button>
       </nav>
     </main>

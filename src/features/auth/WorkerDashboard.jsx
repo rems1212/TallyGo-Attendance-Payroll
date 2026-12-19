@@ -355,7 +355,7 @@ export default function WorkerDashboard({
         : 'Verified and calculated at clock-out'
 
   return (
-    <main className="flex h-screen flex-col overflow-hidden bg-canvas">
+    <main className="worker-dashboard-shell flex h-screen flex-col overflow-hidden bg-canvas">
       <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
           <div className="min-w-0">
