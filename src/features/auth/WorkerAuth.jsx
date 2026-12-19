@@ -72,7 +72,7 @@ export default function WorkerAuth() {
           <p className="break-words text-center font-heading text-lg font-bold text-obsidian [overflow-wrap:anywhere]">
             {shopName || 'Assigned workplace'}
           </p>
-          <h1 className="mt-1 font-heading text-[22px] font-bold text-obsidian">Staff login</h1>
+          <h1 className="mt-1 text-center font-heading text-xl font-bold text-obsidian">Staff login</h1>
         </div>
         {location.state?.logoutWarning && (
           <p role="status" className="mb-4 rounded-control border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
