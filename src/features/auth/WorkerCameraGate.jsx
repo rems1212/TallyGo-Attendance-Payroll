@@ -17,6 +17,8 @@ function compressSelfie(video) {
     canvas.height = Math.round(width * video.videoHeight / video.videoWidth)
     const context = canvas.getContext('2d')
     if (!context) throw new Error('Unable to process the selfie.')
+    context.translate(canvas.width, 0)
+    context.scale(-1, 1)
     context.drawImage(video, 0, 0, canvas.width, canvas.height)
 
     for (const quality of [0.62, 0.5, 0.4, 0.3]) {
@@ -29,6 +31,19 @@ function compressSelfie(video) {
     width = Math.floor(width * 0.75)
   }
   throw new Error('Unable to compress the selfie below 50 KB. Please improve lighting and retry.')
+}
+
+async function setCameraZoomToMinimum(track) {
+  if (typeof track.getCapabilities !== 'function' || typeof track.applyConstraints !== 'function') return true
+
+  try {
+    const zoom = track.getCapabilities().zoom
+    if (!zoom || !Number.isFinite(zoom.min) || !Number.isFinite(zoom.max) || zoom.min >= zoom.max) return true
+    await track.applyConstraints({ advanced: [{ zoom: { exact: zoom.min } }] })
+    return true
+  } catch {
+    return false
+  }
 }
 
 async function getPosition() {
@@ -53,6 +68,7 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const [cameraReady, setCameraReady] = useState(false)
+  const [cameraAspectRatio, setCameraAspectRatio] = useState(16 / 9)
   const [attendanceDone, setAttendanceDone] = useState(Boolean(todayAttendance))
   const [clockInDone, setClockInDone] = useState(false)
   const [clockOutSaved, setClockOutSaved] = useState(false)
@@ -87,7 +103,12 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
     async function startCamera() {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 1280 } },
+          video: {
+            facingMode: { ideal: 'user' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            aspectRatio: { ideal: 16 / 9 },
+          },
           audio: false,
         })
         if (!active) {
@@ -98,6 +119,13 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
         if (videoRef.current) {
           videoRef.current.srcObject = stream
           await videoRef.current.play()
+          if (!active) return
+          const aspectRatio = videoRef.current.videoWidth / videoRef.current.videoHeight
+          if (Number.isFinite(aspectRatio) && aspectRatio > 0) setCameraAspectRatio(aspectRatio)
+          const [videoTrack] = stream.getVideoTracks()
+          const zoomedOut = videoTrack ? await setCameraZoomToMinimum(videoTrack) : true
+          if (!active) return
+          if (!zoomedOut) setNotice('Automatic camera zoom-out is unavailable. Move back slightly to show your full face.')
           setCameraReady(true)
         }
       } catch {
@@ -239,7 +267,7 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
           <h1 className="mt-1 break-words font-heading text-xl font-bold text-obsidian [overflow-wrap:anywhere]">{worker.shop_name}</h1>
           {isClockOut && <p className="mt-1 text-xs text-slate-500">Clock-out location is recorded for the attendance log; no distance limit applies.</p>}
         </div>
-        <video ref={videoRef} muted playsInline className="h-[min(48dvh,640px)] min-h-[220px] max-h-[640px] w-full rounded-control bg-obsidian object-cover sm:h-[min(52vh,640px)] sm:min-h-[220px] sm:max-h-[calc(100vh-400px)]" />
+        <video ref={videoRef} muted playsInline style={{ aspectRatio: cameraAspectRatio }} className="worker-camera-preview block h-auto max-h-[min(48dvh,640px)] w-full rounded-control bg-canvas object-contain sm:max-h-[min(52dvh,640px)]" />
         {error && (
           <p role="alert" className="mt-4 rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}

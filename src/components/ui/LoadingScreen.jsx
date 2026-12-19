@@ -16,7 +16,7 @@ export default function LoadingScreen({
           <div>
             <p className="font-heading text-lg font-bold tracking-tight text-obsidian sm:text-xl">TallyGo</p>
             <p className="text-xs font-bold uppercase tracking-[0.14em] text-obsidian">Attendance &amp; Payroll</p>
-            <p className="mt-1 text-center text-[11px] font-medium leading-4 text-obsidian">
+            <p className="mt-1 text-left text-[11px] font-medium leading-4 text-obsidian">
               Design &amp; Develop by The Codex - Born To Build {currentYear}
             </p>
           </div>
