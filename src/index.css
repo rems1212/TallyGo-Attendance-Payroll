@@ -115,6 +115,60 @@ main.min-h-screen,
   }
 }
 
+@media (max-width: 380px) and (max-height: 700px) {
+  main.owner-auth-signup > section {
+    padding: 1rem;
+  }
+
+  .owner-auth-signup-logo {
+    margin-bottom: 1.25rem;
+  }
+
+  main.owner-auth-signup > section > p {
+    margin-top: 0.75rem;
+  }
+
+  main.owner-auth-signup .owner-signup-form {
+    margin-top: 0.75rem;
+  }
+
+  main.owner-auth-signup .owner-signup-form > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 0.5rem;
+  }
+
+  main.owner-auth-signup .owner-signup-form .field-input {
+    min-height: 2.25rem;
+    margin-top: 0.25rem;
+  }
+
+  main.owner-auth-signup > section > button:first-of-type {
+    min-height: 2.25rem;
+    margin-top: 0.75rem;
+  }
+}
+
+@media (max-width: 280px) and (max-height: 600px) {
+  main.owner-auth-signup > section {
+    padding: 0.75rem;
+  }
+
+  .owner-auth-signup-logo {
+    margin-bottom: 1rem;
+  }
+
+  main.owner-auth-signup > section > p {
+    margin-top: 0.5rem;
+  }
+
+  main.owner-auth-signup .owner-signup-form {
+    margin-top: 0.5rem;
+  }
+
+  main.owner-auth-signup > section > button:first-of-type {
+    margin-top: 0.5rem;
+  }
+}
+
 .calendar-popover {
   position: absolute;
   top: calc(100% + 0.5rem);

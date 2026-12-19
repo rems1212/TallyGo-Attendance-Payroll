@@ -10,9 +10,7 @@ export default function OwnerAuth({ mode }) {
   const { loginOwner, signupOwner } = useAuth()
   const isSignup = mode === 'signup'
   const [shopName, setShopName] = useState('')
-  const [displayShopName, setDisplayShopName] = useState(() => (
-    mode === 'login' ? localStorage.getItem('tallygo_shop_name') || '' : ''
-  ))
+  const [displayShopName, setDisplayShopName] = useState(() => localStorage.getItem('tallygo_shop_name') || '')
   const [businessType, setBusinessType] = useState('shop')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -63,25 +61,25 @@ export default function OwnerAuth({ mode }) {
   }
 
   return (
-    <main className="owner-auth-page flex min-h-screen min-w-0 items-center justify-center bg-canvas px-4 py-6 sm:py-10">
+    <main className={`owner-auth-page ${isSignup ? 'owner-auth-signup' : ''} flex min-h-screen min-w-0 items-center justify-center bg-canvas px-4 py-6 sm:py-10`}>
       <section className="w-full max-w-md min-w-0 rounded-card border border-slate-200 bg-white p-5 shadow-card sm:p-8">
         {isSignup ? (
-          <div className="mb-6 flex justify-center"><CodexLogo /></div>
+          <div className="owner-auth-signup-logo mb-6 flex justify-start"><CodexLogo compact /></div>
         ) : (
           <div className="mb-6"><CodexLogo compact /></div>
         )}
         {displayShopName && (
-          <p className="mb-3 break-words text-center font-heading text-lg font-bold text-obsidian [overflow-wrap:anywhere]">
+          <p className={`mb-3 break-words text-center font-heading text-lg font-bold text-obsidian [overflow-wrap:anywhere] ${isSignup ? 'mt-2' : ''}`}>
             {displayShopName}
           </p>
         )}
-        <h1 className="font-heading text-[22px] font-bold text-obsidian">
+        <h1 className="sr-only">
           {isSignup ? 'Create owner workspace' : 'Owner login'}
         </h1>
-        <p className="mt-2 text-sm text-slate-600">
-          {isSignup ? 'Register a shop, showroom or factory.' : 'Sign in to manage your workspace.'}
+        <p className={`text-center text-sm text-slate-600 ${isSignup ? 'mt-4' : 'mt-0'}`}>
+          {isSignup ? 'Register a shop, showroom or factory' : 'Sign in to manage your workspace.'}
         </p>
-        <form className="mt-6 space-y-4" onSubmit={submit}>
+        <form className={`mt-6 space-y-4 ${isSignup ? 'owner-signup-form' : ''}`} onSubmit={submit}>
           {isSignup && (
             <>
               <label className="field-label">
@@ -136,7 +134,7 @@ export default function OwnerAuth({ mode }) {
           {error && <p role="alert" className="rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
           {notice && <p role="status" className="rounded-control border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-700">{notice}</p>}
           <button className="btn-primary w-full" type="submit" disabled={submitting}>
-            {submitting ? 'Please wait...' : isSignup ? 'Create workspace' : 'Login'}
+            {submitting ? 'Please wait...' : isSignup ? 'Create owner workspace' : 'Owner Login'}
           </button>
         </form>
         <button
