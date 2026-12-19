@@ -54,8 +54,10 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
   const streamRef = useRef(null)
   const [cameraReady, setCameraReady] = useState(false)
   const [attendanceDone, setAttendanceDone] = useState(Boolean(todayAttendance))
-  const [clockOutDone, setClockOutDone] = useState(Boolean(todayAttendance?.check_out_time))
-  const [isClockOut] = useState(() => Boolean(todayAttendance && !todayAttendance.check_out_time))
+  const [clockInDone, setClockInDone] = useState(false)
+  const [clockOutSaved, setClockOutSaved] = useState(false)
+  const isClockOut = Boolean(todayAttendance || clockInDone)
+  const clockOutDone = Boolean(todayAttendance?.check_out_time || clockOutSaved)
   const [error, setError] = useState(() => (
     navigator.mediaDevices?.getUserMedia
       ? ''
@@ -69,7 +71,10 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
     try {
       const result = await syncOfflineAttendance(worker.worker_id)
       if (result.synced) {
-        if (result.syncedToday) setAttendanceDone(true)
+        if (result.syncedToday) {
+          setAttendanceDone(true)
+          setClockInDone(true)
+        }
         setNotice('Offline attendance synced successfully.')
       }
     } catch (caughtError) {
@@ -134,10 +139,10 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
         if (invokeError) throw invokeError
         if (!data?.clocked_out) throw new Error('Clock-out could not be confirmed.')
         onAttendanceUpdate(data.today_attendance)
-        setClockOutDone(true)
         setNotice(data.auto_clock_out
           ? `Auto Clock-Out • Missed · Worked ${formatDuration(data.worked_minutes)} · Earned ₹${Number(data.earned_amount || 0).toFixed(2)}`
           : `Clock-out saved · Worked ${formatDuration(data.worked_minutes)} · Earned ₹${Number(data.earned_amount || 0).toFixed(2)} · OT ${formatDuration(data.overtime_minutes)} (${Number(data.overtime_amt || 0).toFixed(2)})`)
+        setClockOutSaved(true)
         return
       }
 
@@ -164,6 +169,7 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
         })
         setNotice('You are offline. Attendance is queued and will sync automatically.')
         setAttendanceDone(true)
+        setClockInDone(true)
         return
       }
 
@@ -184,6 +190,7 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
       if (!data?.attendance_done) throw new Error('Attendance could not be confirmed.')
       if (data.today_attendance) onAttendanceUpdate(data.today_attendance)
       setAttendanceDone(true)
+      setClockInDone(true)
       setNotice('Attendance done')
     } catch (caughtError) {
       const response = caughtError?.context
@@ -225,14 +232,14 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
   }
 
   return (
-    <main className="worker-camera-page min-h-screen bg-canvas p-4 sm:p-8">
-      <section className="mx-auto max-w-xl rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-6">
+    <main className="worker-camera-page min-h-screen min-w-0 bg-canvas p-3 sm:p-8">
+      <section className="mx-auto w-full max-w-xl min-w-0 rounded-card border border-slate-200 bg-white p-3 shadow-card sm:p-6">
         <div className="mb-5">
-          <p className="text-xs font-semibold text-slate-500">{isClockOut ? 'Clock out at' : 'Clock in at'}</p>
-          <h1 className="mt-1 font-heading text-xl font-bold text-obsidian">{worker.shop_name}</h1>
+          <p className="text-xs font-semibold text-slate-500">{clockOutDone ? 'Attendance complete at' : isClockOut ? 'Clock out at' : 'Clock in at'}</p>
+          <h1 className="mt-1 break-words font-heading text-xl font-bold text-obsidian [overflow-wrap:anywhere]">{worker.shop_name}</h1>
           {isClockOut && <p className="mt-1 text-xs text-slate-500">Clock-out location is recorded for the attendance log; no distance limit applies.</p>}
         </div>
-        <video ref={videoRef} muted playsInline className="h-[min(55dvh,640px)] min-h-[240px] max-h-[640px] w-full rounded-control bg-obsidian object-contain sm:h-[min(70vh,640px)] sm:min-h-[360px]" />
+        <video ref={videoRef} muted playsInline className="h-[min(48dvh,640px)] min-h-[220px] max-h-[640px] w-full rounded-control bg-obsidian object-cover sm:h-[min(52vh,640px)] sm:min-h-[220px] sm:max-h-[calc(100vh-400px)]" />
         {error && (
           <p role="alert" className="mt-4 rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
@@ -245,18 +252,20 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
         )}
         <div className="mt-5 grid gap-3">
           <button type="button" className="btn-primary w-full" onClick={captureAttendance} disabled={submitting || !cameraReady || (isClockOut && clockOutDone)}>
-            <Icon name="camera" />
-            {submitting ? 'Saving attendance...' : isClockOut ? 'Capture Clock-Out' : 'Capture Clock-In'}
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <Icon name="camera" size={16} />
+              <span className="text-[11px] sm:text-sm">{submitting ? 'Saving attendance...' : clockOutDone ? 'Clock-Out Complete' : isClockOut ? 'Clock Out with Photo' : 'Capture Clock-In'}</span>
+            </span>
           </button>
           <button
             type="button"
             className="btn-secondary w-full"
             onClick={() => navigate('/staff/dashboard', { replace: true })}
-            disabled={!attendanceDone || (isClockOut && !clockOutDone)}
+            disabled={!attendanceDone}
           >
             Go to Dashboard
           </button>
-          <button type="button" className="min-h-11 w-full text-sm font-semibold text-slate-600" onClick={logout}>
+          <button type="button" className="min-h-9 w-full text-sm font-semibold text-slate-600" onClick={logout}>
             Cancel / Logout
           </button>
         </div>

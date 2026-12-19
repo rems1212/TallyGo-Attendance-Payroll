@@ -211,10 +211,11 @@ export function WorkerRoute({ children }) {
   }
   const canClockIn = workerData?.camera_required && !workerData?.today_attendance
   const canClockOut = Boolean(workerData?.today_attendance && !workerData.today_attendance.check_out_time)
+  const hasTodayAttendance = Boolean(workerData?.today_attendance)
   if (canClockIn && location.pathname !== '/staff/camera') {
     return <Navigate to="/staff/camera" replace />
   }
-  if (!canClockIn && !canClockOut && location.pathname === '/staff/camera') {
+  if (!canClockIn && !canClockOut && !hasTodayAttendance && location.pathname === '/staff/camera') {
     return <Navigate to="/staff/dashboard" replace />
   }
   const updateAttendance = (todayAttendance) => {

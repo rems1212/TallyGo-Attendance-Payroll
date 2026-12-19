@@ -101,9 +101,18 @@ main.min-h-screen,
   min-width: 0;
 }
 
-.owner-auth-page {
+.owner-auth-page,
+.worker-auth-page {
   min-height: 100vh;
   min-height: 100dvh;
+}
+
+@media (max-height: 800px) {
+  main.owner-auth-page,
+  main.worker-auth-page {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
 }
 
 .calendar-popover {
@@ -325,6 +334,15 @@ main aside {
 .owner-dashboard-content {
   scrollbar-width: none;
   -ms-overflow-style: none;
+}
+
+.worker-dashboard-content {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.worker-dashboard-content::-webkit-scrollbar {
+  display: none;
 }
 
 .owner-dashboard-content::-webkit-scrollbar {

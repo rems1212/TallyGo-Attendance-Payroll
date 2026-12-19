@@ -18,10 +18,11 @@ import { matchesAmountRange, paginateItems } from '../../utils/listFilters'
 
 const navigation = [
   { id: 'today', label: 'Today', icon: 'clock' },
-  { id: 'attendance', label: 'Calendar & Attendance', shortLabel: 'Attendance', icon: 'calendar' },
+  { id: 'attendance', label: 'Calendar & Attendance', shortLabel: 'Calendar', icon: 'calendar' },
   { id: 'money', label: 'Money, Advances & Payouts', shortLabel: 'Money', icon: 'wallet' },
   { id: 'profile', label: 'Profile & Shift Rules', shortLabel: 'Profile', icon: 'profile' },
 ]
+const currentYear = new Date().getFullYear()
 
 export default function WorkerDashboard({
   worker,
@@ -42,6 +43,7 @@ export default function WorkerDashboard({
     const savedSection = localStorage.getItem(sectionStorageKey)
     return navigation.some(({ id }) => id === savedSection) ? savedSection : 'today'
   })
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [selectedMonth, setSelectedMonth] = useState(currentMonth)
   const [selectedCalendarDate, setSelectedCalendarDate] = useState(currentDate)
   const [attendanceDateFilter, setAttendanceDateFilter] = useState(currentDate)
@@ -158,6 +160,7 @@ export default function WorkerDashboard({
     ? selectedCalendarDate
     : `${selectedMonth}-01`
   const selectedCalendarDay = calendar.find((day) => day?.date === activeCalendarDate) || null
+  const activeSectionIndex = Math.max(0, navigation.findIndex(({ id }) => id === activeSection))
 
   useEffect(() => {
     localStorage.setItem(sectionStorageKey, activeSection)
@@ -356,31 +359,81 @@ export default function WorkerDashboard({
 
   return (
     <main className="worker-dashboard-shell flex h-screen flex-col overflow-hidden bg-canvas">
-      <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-slate-500">Worker portal</p>
-            <h1 className="truncate font-heading text-lg font-bold text-obsidian">{worker.shop_name}</h1>
-          </div>
-          <button type="button" className="btn-secondary min-h-10 shrink-0 px-4" onClick={logout} disabled={submitting}>
-            {submitting ? 'Logging out...' : 'Logout'}
-          </button>
-        </div>
-      </header>
-
-      <div className="mx-auto grid min-h-0 w-full max-w-7xl flex-1 grid-rows-[minmax(0,1fr)] gap-5 overflow-hidden px-3 py-4 pb-24 sm:px-5 lg:grid-cols-[15rem_minmax(0,1fr)] lg:px-8 lg:py-8 lg:pb-8">
-        <aside className="hidden min-h-0 overflow-y-auto overscroll-contain lg:block">
-          <nav className="sticky top-4 rounded-card border border-slate-200 bg-white p-3 shadow-card" aria-label="Worker dashboard">
-            <p className="px-3 py-2 text-xs font-bold uppercase tracking-wide text-slate-500">My workspace</p>
-            <div className="grid gap-1">
-              {navigation.map((item) => (
-                <NavButton key={item.id} item={item} active={activeSection === item.id} onClick={chooseSection} />
-              ))}
+      <aside className={`fixed inset-y-0 left-0 z-40 hidden bg-[var(--sidebar-surface)] shadow-[8px_0_30px_rgba(27,52,111,0.06)] transition-[width] lg:block lg:h-screen ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-60'}`}>
+        <div className="flex h-full flex-col overflow-y-auto px-3 pb-3">
+          <div className="relative mb-4 flex min-h-14 items-center justify-center px-2 py-3">
+            <div className={`relative flex min-w-0 flex-1 items-center justify-center pr-9 lg:pr-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+              <h1 className="w-full truncate text-center font-heading text-base font-bold text-obsidian">{worker.shop_name || 'Your Workplace'}</h1>
+              <svg className="owner-sidebar-underline" viewBox="0 0 120 20" fill="none" aria-hidden="true">
+                <path className="owner-sidebar-underline-path" d="M3 10C31 3 88 3 117 10" pathLength="100" />
+                <path className="owner-sidebar-underline-path" d="M25 16C45 11 75 11 96 14" pathLength="100" />
+              </svg>
             </div>
-          </nav>
-        </aside>
+            <button
+              type="button"
+              className={`owner-sidebar-toggle absolute left-3 hidden h-9 w-9 shrink-0 place-items-center rounded-control text-slate-600 transition hover:bg-cobalt/10 hover:text-cobalt lg:grid ${sidebarCollapsed ? 'lg:left-1/2 lg:ml-[-24px]' : ''}`}
+              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              <Icon name="sidebar" size={19} />
+            </button>
+          </div>
+          <div className="relative">
+            <span
+              className="owner-sidebar-indicator"
+              aria-hidden="true"
+              style={{ transform: `translateY(${activeSectionIndex * 48}px)` }}
+            />
+            <nav className="space-y-1" aria-label="Worker sections">
+              {navigation.map((item, index) => (
+                <NavButton
+                  key={item.id}
+                  item={item}
+                  active={activeSection === item.id}
+                  onClick={chooseSection}
+                  collapsed={sidebarCollapsed}
+                  index={index}
+                />
+              ))}
+            </nav>
+          </div>
+          <div className="mt-auto pt-3">
+            <div className={`owner-sidebar-brand rounded-control border border-slate-800 bg-black p-3 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+              <p className="font-heading text-sm font-bold text-white">TallyGo</p>
+              <p className="mt-0.5 text-xs font-semibold text-white">Attendance &amp; Payroll</p>
+              <p className="mt-2 text-[10px] leading-4 text-white">Design &amp; Develop by The Codex - Born To Build {currentYear}</p>
+            </div>
+          </div>
+        </div>
+      </aside>
 
-        <section ref={contentRef} className="min-h-0 min-w-0 overflow-y-auto overscroll-contain">
+      <section
+        ref={contentRef}
+        className={`worker-dashboard-content min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-24 transition-[margin] sm:px-6 sm:pb-24 ${sidebarCollapsed ? 'lg:ml-[76px]' : 'lg:ml-60'}`}
+      >
+        <header className="owner-dashboard-header sticky top-0 z-50 -mx-4 mb-4 flex min-h-14 items-center justify-between gap-3 px-4 py-3 sm:-mx-6 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-cobalt/10 text-cobalt">
+              <Icon name="calculator" size={20} />
+            </span>
+            <h1 className="min-w-0 break-words font-heading text-sm font-bold text-obsidian sm:text-base">
+              TallyGo <span className="font-medium text-slate-600">- Attendance &amp; Payroll</span>
+            </h1>
+          </div>
+          <button
+            type="button"
+            className="btn-secondary owner-header-logout h-10 w-10 min-h-10 shrink-0 justify-center px-0 sm:w-auto sm:px-4"
+            onClick={logout}
+            disabled={submitting}
+            aria-label={submitting ? 'Logging out' : 'Logout'}
+            title={submitting ? 'Logging out' : 'Logout'}
+          >
+            <Icon name="logout" size={18} />
+            <span className="hidden sm:inline">{submitting ? 'Logging out...' : 'Logout'}</span>
+          </button>
+        </header>
+
           {(syncNotice || pageError) && (
             <div className="mb-4 grid gap-2">
               {syncNotice && (
@@ -483,10 +536,14 @@ export default function WorkerDashboard({
           )}
 
           {activeSection === 'profile' && <ProfileSection worker={worker} shop={shop} />}
-        </section>
-      </div>
+      </section>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur lg:hidden" aria-label="Worker dashboard">
+      <nav className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 bg-white/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur lg:hidden" aria-label="Worker dashboard">
+        <span
+          className="mobile-bottom-nav-indicator"
+          aria-hidden="true"
+          style={{ transform: `translateX(${activeSectionIndex * 100}%)` }}
+        />
         {navigation.map((item) => (
           <NavButton key={item.id} item={item} active={activeSection === item.id} onClick={chooseSection} mobile />
         ))}
@@ -616,7 +673,7 @@ function AttendanceSection({
             <button type="button" className="btn-secondary min-h-10 px-4" onClick={onAllDates}>All dates</button>
           </div>
         </div>
-        <div className="mt-5 grid grid-cols-7 gap-1.5 sm:gap-2" role="grid" aria-label={`${monthLabel} attendance calendar`}>
+        <div className="mt-5 grid grid-cols-7 gap-1.5 max-[280px]:gap-1 sm:gap-2" role="grid" aria-label={`${monthLabel} attendance calendar`}>
           {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
             <div className="py-1 text-center text-[10px] font-bold uppercase text-slate-500 sm:text-xs" role="columnheader" key={day}>{day}</div>
           ))}
@@ -629,7 +686,7 @@ function AttendanceSection({
               aria-pressed={selectedCalendarDay?.date === day.date}
               disabled={day.date > maxDate}
               onClick={() => onSelectCalendarDate(day.date)}
-              className={`min-h-[58px] rounded-control border p-1 text-left transition disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[72px] sm:p-2 ${
+              className={`min-h-[58px] rounded-control border p-1 text-left transition disabled:cursor-not-allowed disabled:opacity-50 max-[280px]:min-h-11 max-[280px]:p-0.5 max-[280px]:text-center sm:min-h-[72px] sm:p-2 ${
                 selectedCalendarDay?.date === day.date
                   ? 'border-cobalt bg-blue-50 ring-1 ring-cobalt'
                   : day.kind === 'present'
@@ -642,7 +699,13 @@ function AttendanceSection({
               }`}
             >
               <span className="text-xs font-bold text-obsidian sm:text-sm">{day.date.slice(-2).replace(/^0/, '')}</span>
-              <span className="mt-1 block truncate text-[9px] leading-3 text-slate-600 sm:text-[11px] sm:leading-4">{day.shortLabel}</span>
+              <span className="mt-1 block truncate text-[9px] leading-3 text-slate-600 max-[280px]:hidden sm:text-[11px] sm:leading-4">{day.shortLabel}</span>
+              <span
+                aria-hidden="true"
+                className={`mx-auto mt-1 hidden h-1.5 w-1.5 rounded-full max-[280px]:block ${
+                  day.kind === 'present' ? 'bg-emerald-600' : day.kind === 'holiday' ? 'bg-violet-600' : day.kind === 'missed' ? 'bg-amber-600' : 'bg-slate-400'
+                }`}
+              />
             </button>
           ) : (
             <div key={`empty-${index}`} aria-hidden="true" />
@@ -921,18 +984,28 @@ function TransactionList({ title, monthLabel, total, page, onPageChange, empty, 
   )
 }
 
-function NavButton({ item, active, onClick, mobile = false }) {
+function NavButton({ item, active, onClick, mobile = false, collapsed = false, index = 0 }) {
   return (
     <button
       type="button"
       onClick={() => onClick(item.id)}
       aria-current={active ? 'page' : undefined}
+      aria-label={collapsed && !mobile ? item.label : undefined}
+      title={collapsed && !mobile ? item.label : undefined}
+      style={!mobile ? { '--item-index': index } : undefined}
       className={mobile
-        ? `flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-control px-1 text-[10px] font-semibold leading-3 ${active ? 'text-cobalt' : 'text-slate-500'}`
-        : `flex min-h-11 items-center gap-3 rounded-control px-3 text-left text-sm font-semibold ${active ? 'bg-blue-50 text-cobalt' : 'text-slate-600 hover:bg-slate-50'}`}
+        ? `mobile-bottom-nav-item relative z-[1] flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 px-1 text-[10px] font-semibold leading-3 ${active ? 'mobile-bottom-nav-active text-cobalt' : 'text-slate-500'}`
+        : `owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${collapsed ? 'lg:justify-center lg:px-0' : ''} ${active ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
     >
-      <Icon name={item.icon} size={mobile ? 19 : 18} />
-      <span className={mobile ? 'max-w-full text-center' : ''}>{mobile ? item.shortLabel || item.label : item.label}</span>
+      <span className={mobile
+        ? 'mobile-bottom-nav-icon grid h-8 w-8 place-items-center rounded-full'
+        : `grid h-9 w-9 shrink-0 place-items-center rounded-full text-current transition-all duration-300 ${active ? 'owner-sidebar-icon-active bg-cobalt text-white' : ''}`}
+      >
+        <Icon name={item.icon} size={18} />
+      </span>
+      <span className={mobile ? 'mobile-bottom-nav-label max-w-full text-center' : collapsed ? 'lg:hidden' : ''}>
+        {mobile ? item.shortLabel || item.label : item.label}
+      </span>
     </button>
   )
 }
@@ -940,7 +1013,7 @@ function NavButton({ item, active, onClick, mobile = false }) {
 function SectionHeading({ title, subtitle }) {
   return (
     <div>
-      <h2 className="font-heading text-xl font-bold text-obsidian">{title}</h2>
+      <h2 className="font-heading text-lg font-bold text-obsidian sm:text-xl">{title}</h2>
       <p className="mt-1 text-sm leading-5 text-slate-600">{subtitle}</p>
     </div>
   )

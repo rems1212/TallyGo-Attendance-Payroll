@@ -65,14 +65,14 @@ export default function WorkerAuth() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-canvas px-4 py-10">
-      <section className="w-full max-w-md rounded-card border border-slate-200 bg-white p-6 shadow-card sm:p-8">
+    <main className="worker-auth-page flex min-h-screen min-w-0 items-center justify-center bg-canvas px-4 py-6 sm:py-10">
+      <section className="w-full max-w-md min-w-0 rounded-card border border-slate-200 bg-white p-5 shadow-card sm:p-8">
         <div className="mb-5"><CodexLogo compact /></div>
-        <div className="mb-6 text-center">
-          <p className="font-heading text-lg font-bold text-obsidian">
+        <div className="mb-6">
+          <p className="break-words text-center font-heading text-lg font-bold text-obsidian [overflow-wrap:anywhere]">
             {shopName || 'Assigned workplace'}
           </p>
-          <h1 className="mt-1 font-heading text-[20px] font-bold text-obsidian">Staff login</h1>
+          <h1 className="mt-1 font-heading text-[22px] font-bold text-obsidian">Staff login</h1>
         </div>
         {location.state?.logoutWarning && (
           <p role="status" className="mb-4 rounded-control border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
