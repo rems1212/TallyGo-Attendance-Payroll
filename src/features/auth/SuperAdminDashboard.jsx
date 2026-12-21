@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
 import Icon from '../../components/ui/Icon'
+import StatusModal from '../../components/ui/StatusModal'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 
@@ -88,8 +89,6 @@ export default function SuperAdminDashboard() {
       </header>
       <section className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="mx-auto max-w-6xl p-4 sm:p-6">
-        {error && <p role="alert" className="mb-4 rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-        {notice && <p role="status" className="mb-4 rounded-control border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</p>}
         {loading ? (
           <p className="rounded-card border border-slate-200 bg-white p-6 text-sm text-slate-600">Loading shops...</p>
         ) : (
@@ -138,6 +137,8 @@ export default function SuperAdminDashboard() {
         )}
         </div>
       </section>
+      <StatusModal open={Boolean(error)} type="error" title="Unable to update" message={error} onClose={() => setError('')} actionLabel="Try again" />
+      <StatusModal open={Boolean(notice)} type="success" title="Update complete" message={notice} onClose={() => setNotice('')} actionLabel="OK" />
     </main>
   )
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
+import StatusModal from '../../components/ui/StatusModal'
 import { isSupabaseConfigured, supabase, supabaseConfigError } from '../../lib/supabase'
 
 export default function SuperAdminAuth() {
@@ -135,7 +136,6 @@ export default function SuperAdminAuth() {
                 autoComplete="one-time-code"
               />
             </label>
-            {error && <p role="alert" className="rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
             <button className="btn-primary w-full" type="submit" disabled={submitting}>
               {submitting ? 'Verifying...' : 'Verify 2FA'}
             </button>
@@ -164,13 +164,13 @@ export default function SuperAdminAuth() {
               autoComplete="current-password"
             />
           </label>
-          {error && <p role="alert" className="rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
           <button className="btn-primary w-full" type="submit" disabled={submitting}>
             {submitting ? 'Verifying...' : 'Login'}
           </button>
         </form>
         )}
       </section>
+      <StatusModal open={Boolean(error)} type="error" title="Login could not be completed" message={error} onClose={() => setError('')} actionLabel="Try again" />
     </main>
   )
 }

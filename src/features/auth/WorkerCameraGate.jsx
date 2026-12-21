@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Icon from '../../components/ui/Icon'
+import StatusModal from '../../components/ui/StatusModal'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import { enqueueOffline, makeOfflineAttendanceId } from '../../utils/offlineQueue'
 import { getIndiaDate } from '../../utils/date'
@@ -268,16 +269,6 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
           {isClockOut && <p className="mt-1 text-xs text-slate-500">Clock-out location is recorded for the attendance log; no distance limit applies.</p>}
         </div>
         <video ref={videoRef} muted playsInline style={{ aspectRatio: cameraAspectRatio }} className="worker-camera-preview block h-auto max-h-[min(48dvh,640px)] w-full rounded-control bg-canvas object-contain sm:max-h-[min(52dvh,640px)]" />
-        {error && (
-          <p role="alert" className="mt-4 rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
-          </p>
-        )}
-        {notice && (
-          <p role="status" className="mt-4 rounded-control border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">
-            {notice}
-          </p>
-        )}
         <div className="mt-5 grid gap-3">
           <button type="button" className="btn-primary w-full" onClick={captureAttendance} disabled={submitting || !cameraReady || (isClockOut && clockOutDone)}>
             <span className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -298,6 +289,8 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
           </button>
         </div>
       </section>
+      <StatusModal open={Boolean(error)} type="error" title="Attendance could not be completed" message={error} onClose={() => setError('')} actionLabel="Try again" />
+      <StatusModal open={Boolean(notice)} type="success" title="Attendance updated" message={notice} onClose={() => setNotice('')} actionLabel="Continue" />
     </main>
   )
 }

@@ -31,8 +31,8 @@ export default function AppRoutes() {
     <Suspense fallback={<LoadingScreen title="Loading TallyGo" description="Getting your workspace ready." />}>
       <Routes>
         <Route path="/" element={<EntryRoute />} />
-        <Route path="/owner/signup" element={<OwnerAuth mode="signup" />} />
-        <Route path="/owner/login" element={<OwnerAuth mode="login" />} />
+        <Route path="/owner/signup" element={<OwnerAuth key="owner-signup" mode="signup" />} />
+        <Route path="/owner/login" element={<OwnerAuth key="owner-login" mode="login" />} />
         <Route path="/staff/login" element={<WorkerAuth />} />
         <Route path="/master-control/login" element={<SuperAdminAuth />} />
         <Route path="/owner/dashboard" element={<OwnerRoute><OwnerDashboard /></OwnerRoute>} />

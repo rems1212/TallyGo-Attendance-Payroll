@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Icon from '../../components/ui/Icon'
+import StatusModal from '../../components/ui/StatusModal'
 import AmountRangeFilter from '../../components/ui/AmountRangeFilter'
 import ListPagination from '../../components/ui/ListPagination'
 import SelectField from '../../components/ui/SelectField'
@@ -434,17 +435,6 @@ export default function WorkerDashboard({
           </button>
         </header>
 
-          {(syncNotice || pageError) && (
-            <div className="mb-4 grid gap-2">
-              {syncNotice && (
-                <p role="status" className={`rounded-control border px-4 py-3 text-sm ${pendingOfflineCount > 0 || !online ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-blue-200 bg-blue-50 text-blue-700'}`}>
-                  {syncNotice}
-                </p>
-              )}
-              {pageError && <p role="alert" className="rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{pageError}</p>}
-            </div>
-          )}
-
           {activeSection === 'today' && (
             <TodaySection
               worker={worker}
@@ -548,6 +538,8 @@ export default function WorkerDashboard({
           <NavButton key={item.id} item={item} active={activeSection === item.id} onClick={chooseSection} mobile />
         ))}
       </nav>
+      <StatusModal open={Boolean(pageError)} type="error" title="Unable to load this update" message={pageError} onClose={() => setPageError('')} actionLabel="Try again" />
+      <StatusModal open={Boolean(syncNotice)} type={pendingOfflineCount > 0 || !online ? 'warning' : 'success'} title={pendingOfflineCount > 0 || !online ? 'Offline update' : 'Update complete'} message={syncNotice} onClose={() => setSyncNotice('')} actionLabel="OK" />
     </main>
   )
 }

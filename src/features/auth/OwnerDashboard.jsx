@@ -5,6 +5,8 @@ import LoadingScreen from '../../components/ui/LoadingScreen'
 import AmountRangeFilter from '../../components/ui/AmountRangeFilter'
 import ListPagination from '../../components/ui/ListPagination'
 import SelectField from '../../components/ui/SelectField'
+import StatusModal from '../../components/ui/StatusModal'
+import ConfirmModal from '../../components/ui/ConfirmModal'
 import { DatePicker, DateTimePicker, MonthPicker, TimePicker } from '../../components/ui/ProfessionalCalendar'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
@@ -178,6 +180,7 @@ export default function OwnerDashboard() {
   const [payrollPage, setPayrollPage] = useState(1)
   const [dashboardPopup, setDashboardPopup] = useState(null)
   const [dashboardPopupPage, setDashboardPopupPage] = useState(1)
+  const [confirmRequest, setConfirmRequest] = useState(null)
   const [dashboardRecentPage, setDashboardRecentPage] = useState(1)
   const [selectedWorker, setSelectedWorker] = useState(null)
   const [selectedQr, setSelectedQr] = useState(null)
@@ -490,21 +493,28 @@ export default function OwnerDashboard() {
   }
 
   async function deactivateWorker(worker) {
-    if (!window.confirm(`Remove ${worker.name} from the active roster? Attendance and payroll history will be retained.`)) return
-    setError('')
-    setNotice('')
-    const { error: updateError } = await supabase
-      .from('workers')
-      .update({ is_active: false })
-      .eq('id', worker.id)
-      .eq('shop_id', ownerShop.id)
-    if (updateError) {
-      setError(updateError.message || 'Unable to remove the worker.')
-      return
-    }
-    setWorkers((current) => current.map((item) => item.id === worker.id ? { ...item, is_active: false } : item))
-    if (selectedWorker?.id === worker.id) setSelectedWorker(null)
-    setNotice(`${worker.name} removed from the active roster. History is preserved.`)
+    setConfirmRequest({
+      title: 'Remove worker',
+      message: `Remove ${worker.name} from the active roster? Attendance and payroll history will be retained.`,
+      confirmLabel: 'Remove',
+      onConfirm: async () => {
+        setConfirmRequest(null)
+        setError('')
+        setNotice('')
+        const { error: updateError } = await supabase
+          .from('workers')
+          .update({ is_active: false })
+          .eq('id', worker.id)
+          .eq('shop_id', ownerShop.id)
+        if (updateError) {
+          setError(updateError.message || 'Unable to remove the worker.')
+          return
+        }
+        setWorkers((current) => current.map((item) => item.id === worker.id ? { ...item, is_active: false } : item))
+        if (selectedWorker?.id === worker.id) setSelectedWorker(null)
+        setNotice(`${worker.name} removed from the active roster. History is preserved.`)
+      },
+    })
   }
 
   function editAttendance(record) {
@@ -615,14 +625,21 @@ export default function OwnerDashboard() {
 
   async function deleteAttendance(record) {
     const worker = workers.find((item) => item.id === record.worker_id)
-    if (!window.confirm(`Delete attendance for ${worker?.name || 'this worker'} on ${record.att_date}?`)) return
-    const { error: deleteError } = await supabase.from('attendance').delete().eq('id', record.id)
-    if (deleteError) {
-      setError(deleteError.message || 'Unable to delete attendance.')
-      return
-    }
-    setAttendance((current) => current.filter((item) => item.id !== record.id))
-    setNotice('Attendance entry deleted.')
+    setConfirmRequest({
+      title: 'Delete attendance',
+      message: `Delete attendance for ${worker?.name || 'this worker'} on ${record.att_date}?`,
+      confirmLabel: 'Delete',
+      onConfirm: async () => {
+        setConfirmRequest(null)
+        const { error: deleteError } = await supabase.from('attendance').delete().eq('id', record.id)
+        if (deleteError) {
+          setError(deleteError.message || 'Unable to delete attendance.')
+          return
+        }
+        setAttendance((current) => current.filter((item) => item.id !== record.id))
+        setNotice('Attendance entry deleted.')
+      },
+    })
   }
 
   async function saveQrCode(event) {
@@ -645,15 +662,22 @@ export default function OwnerDashboard() {
   }
 
   async function deleteQrCode(qr) {
-    if (!window.confirm(`Delete QR code "${qr.title}"?`)) return
-    const { error: deleteError } = await supabase.from('qr_codes').delete().eq('id', qr.id)
-    if (deleteError) {
-      setError(deleteError.message || 'Unable to delete QR code.')
-      return
-    }
-    setQrCodes((current) => current.filter((item) => item.id !== qr.id))
-    if (selectedQr?.id === qr.id) setSelectedQr(null)
-    setNotice('QR code deleted.')
+    setConfirmRequest({
+      title: 'Delete QR code',
+      message: `Delete QR code "${qr.title}"?`,
+      confirmLabel: 'Delete',
+      onConfirm: async () => {
+        setConfirmRequest(null)
+        const { error: deleteError } = await supabase.from('qr_codes').delete().eq('id', qr.id)
+        if (deleteError) {
+          setError(deleteError.message || 'Unable to delete QR code.')
+          return
+        }
+        setQrCodes((current) => current.filter((item) => item.id !== qr.id))
+        if (selectedQr?.id === qr.id) setSelectedQr(null)
+        setNotice('QR code deleted.')
+      },
+    })
   }
 
   async function shareQrCode() {
@@ -779,17 +803,24 @@ export default function OwnerDashboard() {
 
   async function deleteSalaryPayout(payout) {
     const worker = workers.find((item) => item.id === payout.worker_id)
-    if (!window.confirm(`Delete the ${formatMoney(payout.amount)} salary payout for ${worker?.name || 'this worker'}? The ledger balance will be recalculated.`)) return
-    setError('')
-    try {
-      const { error: deleteError } = await supabase.from('salary_payouts').delete().eq('id', payout.id)
-      if (deleteError) throw deleteError
-      setSalaryPayouts((current) => current.filter((item) => item.id !== payout.id))
-      if (payoutForm.id === payout.id) resetPayoutForm()
-      setNotice('Salary payout deleted and ledger recalculated.')
-    } catch (caughtError) {
-      setError(caughtError?.message || 'Unable to delete the salary payout.')
-    }
+    setConfirmRequest({
+      title: 'Delete salary payout',
+      message: `Delete the ${formatMoney(payout.amount)} salary payout for ${worker?.name || 'this worker'}? The ledger balance will be recalculated.`,
+      confirmLabel: 'Delete',
+      onConfirm: async () => {
+        setConfirmRequest(null)
+        setError('')
+        try {
+          const { error: deleteError } = await supabase.from('salary_payouts').delete().eq('id', payout.id)
+          if (deleteError) throw deleteError
+          setSalaryPayouts((current) => current.filter((item) => item.id !== payout.id))
+          if (payoutForm.id === payout.id) resetPayoutForm()
+          setNotice('Salary payout deleted and ledger recalculated.')
+        } catch (caughtError) {
+          setError(caughtError?.message || 'Unable to delete the salary payout.')
+        }
+      },
+    })
   }
 
   function whatsAppLink(row) {
@@ -1372,7 +1403,7 @@ export default function OwnerDashboard() {
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-cobalt/10 text-cobalt">
                 <Icon name="calculator" size={20} />
               </span>
-              <h1 className="min-w-0 break-words font-heading text-sm font-bold text-obsidian sm:text-base">
+              <h1 className="min-w-0 break-words font-heading text-base font-bold text-obsidian sm:text-lg">
                 TallyGo <span className="font-medium text-slate-600">- Attendance &amp; Payroll</span>
               </h1>
             </div>
@@ -1381,8 +1412,6 @@ export default function OwnerDashboard() {
               <span className="hidden sm:inline">Logout</span>
             </button>
           </header>
-        {error && <p role="alert" className="mb-4 rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-        {notice && <p role="status" className="mb-4 rounded-control border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</p>}
         <>
             <div className="mb-5 flex flex-wrap items-end gap-4">
               <div className="min-h-[48px]">
@@ -1411,7 +1440,7 @@ export default function OwnerDashboard() {
               <div className="space-y-5">
                 <div>
                   <p className="text-sm text-slate-600">A quick overview of your team and payroll.</p>
-                  <h2 className="mt-1 font-heading text-2xl font-bold text-obsidian">{shop.shop_name || 'Your workspace'}</h2>
+                  <h2 className="mt-1 font-heading text-[21px] font-bold text-obsidian sm:text-2xl">{shop.shop_name || 'Your workspace'}</h2>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   <MetricCard label="Total workers" value={workers.filter((worker) => worker.is_active).length} icon="users" onClick={() => { setDashboardPopupPage(1); setDashboardPopup('workers') }} />
@@ -2070,6 +2099,16 @@ export default function OwnerDashboard() {
           <span className="mobile-bottom-nav-label">More</span>
         </button>
       </nav>
+      <ConfirmModal
+        open={Boolean(confirmRequest)}
+        title={confirmRequest?.title}
+        message={confirmRequest?.message}
+        confirmLabel={confirmRequest?.confirmLabel}
+        onCancel={() => setConfirmRequest(null)}
+        onConfirm={() => confirmRequest?.onConfirm()}
+      />
+      <StatusModal open={Boolean(error)} type="error" title="Unable to update" message={error} onClose={() => setError('')} actionLabel="Try again" />
+      <StatusModal open={Boolean(notice)} type="success" title="Update complete" message={notice} onClose={() => setNotice('')} actionLabel="OK" />
     </main>
   )
 }

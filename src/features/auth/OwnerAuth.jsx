@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
 import SelectField from '../../components/ui/SelectField'
+import StatusModal from '../../components/ui/StatusModal'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabaseConfigError } from '../../lib/supabase'
 
@@ -10,12 +11,12 @@ export default function OwnerAuth({ mode }) {
   const { loginOwner, signupOwner } = useAuth()
   const isSignup = mode === 'signup'
   const [shopName, setShopName] = useState('')
-  const [displayShopName, setDisplayShopName] = useState(() => localStorage.getItem('tallygo_shop_name') || '')
   const [businessType, setBusinessType] = useState('shop')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [createdWorkspace, setCreatedWorkspace] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
   async function submit(event) {
@@ -37,10 +38,8 @@ export default function OwnerAuth({ mode }) {
     try {
       if (isSignup) {
         const result = await signupOwner({ email, password, shopName: shopName.trim(), businessType })
-        const workspaceName = result.shop?.shop_name || shopName.trim()
-        localStorage.setItem('tallygo_shop_name', workspaceName)
-        setDisplayShopName(workspaceName)
         if (result.requiresConfirmation) {
+          setCreatedWorkspace(true)
           setNotice('A confirmation link has been sent to your email. Please check your inbox or spam folder, confirm your email, then sign in to open your workspace.')
           return
         }
@@ -49,7 +48,6 @@ export default function OwnerAuth({ mode }) {
         const account = await loginOwner(email, password)
         const workspaceName = account.shop.shop_name
         localStorage.setItem('tallygo_shop_name', workspaceName)
-        setDisplayShopName(workspaceName)
         navigate('/owner/dashboard', { replace: true })
       }
     } catch (caughtError) {
@@ -68,17 +66,27 @@ export default function OwnerAuth({ mode }) {
         ) : (
           <div className="mb-6"><CodexLogo compact /></div>
         )}
-        {displayShopName && (
-          <p className={`mb-3 break-words text-center font-heading text-lg font-bold text-obsidian [overflow-wrap:anywhere] ${isSignup ? 'mt-2' : ''}`}>
-            {displayShopName}
-          </p>
-        )}
         <h1 className="sr-only">
           {isSignup ? 'Create owner workspace' : 'Owner login'}
         </h1>
-        <p className={`text-center text-sm text-slate-600 ${isSignup ? 'mt-4' : 'mt-0'}`}>
-          {isSignup ? 'Register a shop, showroom or factory' : 'Sign in to manage your workspace.'}
+        <p className={`text-center text-base font-bold text-slate-700 ${isSignup ? 'mt-1' : 'mt-0'}`}>
+          {createdWorkspace
+            ? 'Workspace created'
+            : isSignup
+              ? 'Create owner workspace'
+              : 'Sign in to manage your workspace'}
         </p>
+        {createdWorkspace ? (
+          <div className="mt-6">
+            <button
+              className="btn-primary mt-5 w-full"
+              type="button"
+              onClick={() => navigate('/owner/login')}
+            >
+              Owner Login
+            </button>
+          </div>
+        ) : (
         <form className={`mt-6 space-y-4 ${isSignup ? 'owner-signup-form' : ''}`} onSubmit={submit}>
           {isSignup && (
             <>
@@ -131,27 +139,47 @@ export default function OwnerAuth({ mode }) {
               autoComplete={isSignup ? 'new-password' : 'current-password'}
             />
           </label>
-          {error && <p role="alert" className="rounded-control border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-          {notice && <p role="status" className="rounded-control border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-700">{notice}</p>}
           <button className="btn-primary w-full" type="submit" disabled={submitting}>
             {submitting ? 'Please wait...' : isSignup ? 'Create owner workspace' : 'Owner Login'}
           </button>
         </form>
-        <button
-          className="mt-5 min-h-11 w-full text-sm font-semibold text-cobalt"
-          type="button"
-          onClick={() => navigate(isSignup ? '/owner/login' : '/owner/signup')}
-        >
-          {isSignup ? 'Already registered? Login' : 'New owner? Create workspace'}
-        </button>
-        <button
-          className="block w-full text-center text-sm font-semibold text-slate-600 transition hover:text-obsidian"
-          type="button"
-          onClick={() => navigate('/')}
-        >
-          Go To Back
-        </button>
+        )}
+        {!createdWorkspace && (
+          <>
+            <button
+              className="mt-5 min-h-11 w-full text-sm font-semibold text-cobalt"
+              type="button"
+              onClick={() => navigate(isSignup ? '/owner/login' : '/owner/signup')}
+            >
+              {isSignup ? 'Already registered? Login' : 'New owner? Create workspace'}
+            </button>
+            <button
+              className="block w-full text-center text-sm font-semibold text-slate-600 transition hover:text-obsidian"
+              type="button"
+              onClick={() => navigate('/')}
+            >
+              Go To Back
+            </button>
+          </>
+        )}
       </section>
+      <StatusModal
+        open={Boolean(error)}
+        type="error"
+        title="Unable to continue"
+        message={error}
+        onClose={() => setError('')}
+        actionLabel="Try again"
+      />
+      <StatusModal
+        open={Boolean(notice)}
+        type="success"
+        title={createdWorkspace ? 'Workspace created' : 'Update complete'}
+        message={notice}
+        onClose={() => setNotice('')}
+        actionLabel={createdWorkspace ? 'Continue to login' : 'OK'}
+        onAction={createdWorkspace ? () => { setNotice(''); navigate('/owner/login') } : () => setNotice('')}
+      />
     </main>
   )
 }

@@ -412,6 +412,7 @@ main aside {
 .owner-dashboard-header {
   position: sticky;
   isolation: isolate;
+  min-height: 72px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.2);
   background: var(--sidebar-surface);
 }

@@ -130,7 +130,10 @@ export function AuthProvider({ children }) {
 
   const loginOwner = useCallback(async (email, password) => {
     if (!isSupabaseConfigured) throw new Error('Supabase is not configured.')
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password,
+    })
     if (error) throw error
 
     let account
@@ -149,17 +152,36 @@ export function AuthProvider({ children }) {
 
   const signupOwner = useCallback(async ({ email, password, shopName, businessType }) => {
     if (!isSupabaseConfigured) throw new Error('Supabase is not configured.')
+    const normalizedShopName = shopName.trim()
+    const normalizedEmail = email.trim().toLowerCase()
+    if (!normalizedShopName) throw new Error('Business name is required.')
+    if (normalizedShopName.length > 120) throw new Error('Business name must be 120 characters or fewer.')
+    if (normalizedShopName.length < 2) throw new Error('Business name must contain at least 2 characters.')
+
+    const { data: isNameAvailable, error: nameCheckError } = await supabase.rpc('is_shop_name_available', {
+      input_name: normalizedShopName,
+    })
+    if (!nameCheckError && isNameAvailable === false) {
+      throw new Error('This business name is already registered. Please use a different business name.')
+    }
 
     const { data, error } = await supabase.auth.signUp({
-      email,
+      email: normalizedEmail,
       password,
       options: {
-        data: { shop_name: shopName, business_type: businessType },
+        data: { shop_name: normalizedShopName, business_type: businessType },
         emailRedirectTo: new URL(import.meta.env.BASE_URL, window.location.origin).href,
       },
     })
-    if (error) throw error
+    if (error) {
+      throw new Error(/duplicate|23505|business name|shop name|workspace/i.test(error.message || '')
+        ? 'This business name is already registered. Please use a different business name.'
+        : error.message)
+    }
     if (!data.user) throw new Error('Account creation did not return a user.')
+    if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      throw new Error('An account with this email already exists. Please log in instead.')
+    }
 
     if (!data.session) {
       return { requiresConfirmation: true, shop: null }
