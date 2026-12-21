@@ -113,6 +113,17 @@ main.min-h-screen,
   min-height: 100dvh;
 }
 
+.auth-heading-text {
+  max-width: 100%;
+  font-family: "Plus Jakarta Sans", Inter, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #1e293b;
+  text-wrap: balance;
+}
+
 @media (max-height: 800px) {
   main.owner-auth-page,
   main.worker-auth-page {

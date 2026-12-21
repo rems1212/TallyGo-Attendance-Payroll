@@ -69,7 +69,7 @@ export default function OwnerAuth({ mode }) {
         <h1 className="sr-only">
           {isSignup ? 'Create owner workspace' : 'Owner login'}
         </h1>
-        <p className={`text-center text-base font-bold text-slate-700 ${isSignup ? 'mt-1' : 'mt-0'}`}>
+        <p className={`auth-heading-text text-center ${isSignup ? 'mt-1' : 'mt-0'}`}>
           {createdWorkspace
             ? 'Workspace created'
             : isSignup
