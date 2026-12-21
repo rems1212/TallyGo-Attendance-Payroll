@@ -65,7 +65,7 @@ export default function WorkerAuth() {
       <section className="w-full max-w-md min-w-0 rounded-card border border-slate-200 bg-white p-5 shadow-card sm:p-8">
         <div className="mb-5"><CodexLogo compact /></div>
         <div className="mb-6">
-          <h1 className="text-center font-heading text-xl font-bold text-obsidian">STAFF / WORKER LOGIN</h1>
+          <h1 className="auth-heading-text text-center">Staff / Worker Login</h1>
         </div>
         <form className="space-y-4" onSubmit={submit}>
           <label className="field-label">
