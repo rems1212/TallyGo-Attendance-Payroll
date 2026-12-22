@@ -19,6 +19,16 @@ test('recovery responses stay intentionally generic', () => {
   assert.doesNotMatch(RECOVERY_GENERIC_MESSAGE, /not found|does not exist|unknown account/i)
 })
 
+test('mobile recovery is advertised only when server-side SMS delivery is configured', () => {
+  const root = process.cwd()
+  const edgeFunction = fs.readFileSync(path.join(root, 'supabase/functions/account-recovery/index.ts'), 'utf8')
+  const resetPage = fs.readFileSync(path.join(root, 'src/features/auth/PasswordReset.jsx'), 'utf8')
+  assert.match(edgeFunction, /mobileOtpEnabled:\s*Boolean\(twilioSid\s*&&\s*twilioToken\s*&&\s*twilioFrom\)/)
+  assert.match(resetPage, /setMobileOtpEnabled\(data\?\.mobileOtpEnabled === true\)/)
+  assert.match(resetPage, /SMS recovery is not enabled yet/)
+  assert.match(resetPage, /role === 'owner' && mobileOtpEnabled/)
+})
+
 test('strong recovery passwords require 12 characters and all character classes', () => {
   assert.equal(validateRecoveryPassword('TallyGo!12345', 'TallyGo!12345'), '')
   assert.match(validateRecoveryPassword('short', 'short'), /12 characters/)

@@ -337,7 +337,11 @@ Deno.serve(async (request) => {
     const { error: challengeError } = await serviceClient.from('account_recovery_challenges').insert(challenge)
     if (challengeError) throw new Error(`Recovery challenge creation failed (${challengeError.code || 'unknown'}).`)
     await audit(roleAllowed ? account.user.id : null, requestedRole, 'recovery_started', source)
-    return respond(200, { message: 'If the account is verified, an active recovery method will be available.', challengeId })
+    return respond(200, {
+      message: 'If the account is verified, an active recovery method will be available.',
+      challengeId,
+      mobileOtpEnabled: Boolean(twilioSid && twilioToken && twilioFrom),
+    })
   }
 
   if (action === 'send_mobile') {
