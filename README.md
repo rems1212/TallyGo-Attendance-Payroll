@@ -40,6 +40,7 @@ Owner/Manager and Super Admin login pages both offer password recovery in a popu
 - `202612170001_owner_workspace_features.sql`: shift/late/overtime settings, worker clock-out fields, owner-scoped QR code storage, attendance delete access, and tenant-scoped owner access to attendance selfies.
 - `202612170002_clock_out_earnings_auto.sql`: checkout location and worked/earned fields, race-safe server clock-out, and automatic missed clock-out after shift-end + 180 minutes.
 - `202612170003_salary_payout_ledger.sql`: owner-scoped salary payout records, covered period, actual payout date, payment mode, and payout history access.
+- `202612220001_secure_account_recovery.sql`: owner and controlled Super Admin recovery profiles, hashed backup codes, short-lived challenges/reset tokens, rate-limit attempts, and audit records.
 
 Apply only migrations that are not already present in the target database, in version order. The Phase 1 corrective migration must succeed before the operational migration. Review both corrective migrations against the target catalog before applying them; neither reruns the initial schema migration.
 If PostgREST still returns a missing-relation/function response after applying it, verify that `public` is included in the project's **API → Exposed schemas** setting and that the schema cache has reloaded.
@@ -71,6 +72,31 @@ The function validates shop access, applies the horizontal 50-meter geofence to 
 The worker portal provides Today, monthly calendar/attendance, money and payout history, and read-only profile/shift rules. Dashboard sessions request complete, paginated history through the authenticated `worker-auth` function; the function scopes every query to the worker identified by the revocable session, including salary payouts, and does not expose the service-role key or grant workers direct table access. Worker balances use the same cumulative ledger calculation as the owner workspace. Workers can download their own period PDF, but attendance edits/deletes and salary or rate changes remain owner-only.
 
 The operational migration schedules `delete_expired_selfies()` daily when `pg_cron` is available. The cleanup removes only Storage objects older than 45 days; attendance rows remain intact.
+
+### Secure Account Recovery Edge Function
+
+Apply `202612220001_secure_account_recovery.sql`, then deploy the `account-recovery` Edge Function:
+
+```powershell
+supabase functions deploy account-recovery
+```
+
+Configure these server-only Edge Function secrets:
+
+```powershell
+supabase secrets set ACCOUNT_RECOVERY_HMAC_SECRET="<random-32-byte-or-longer-secret>"
+supabase secrets set ACCOUNT_RECOVERY_TOTP_ENCRYPTION_KEY="<64-character-hex-key>"
+```
+
+Optional registered mobile OTP support:
+
+```powershell
+supabase secrets set TWILIO_ACCOUNT_SID="<sid>"
+supabase secrets set TWILIO_AUTH_TOKEN="<token>"
+supabase secrets set TWILIO_FROM_NUMBER="<twilio-phone-number>"
+```
+
+Never add recovery secrets or service-role keys to `VITE_` variables. Recovery password changes, factor verification, reset-token consumption, and global session revocation are handled only by the Edge Function with the Supabase service role.
 
 ### Super Admin Provisioning
 

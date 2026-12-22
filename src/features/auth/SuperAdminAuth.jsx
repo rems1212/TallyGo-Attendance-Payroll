@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
 import StatusModal from '../../components/ui/StatusModal'
-import PasswordRecoveryModal from './PasswordRecoveryModal'
 import { isSupabaseConfigured, supabase, supabaseConfigError } from '../../lib/supabase'
 
 export default function SuperAdminAuth() {
@@ -15,7 +14,6 @@ export default function SuperAdminAuth() {
   const [mfaChallenge, setMfaChallenge] = useState(null)
   const [mfaCode, setMfaCode] = useState('')
   const [mfaSetup, setMfaSetup] = useState(null)
-  const [recoveryOpen, setRecoveryOpen] = useState(false)
 
   async function submit(event) {
     event.preventDefault()
@@ -175,16 +173,13 @@ export default function SuperAdminAuth() {
           <button
             className="mt-4 min-h-11 w-full text-sm font-semibold text-cobalt"
             type="button"
-            onClick={() => setRecoveryOpen(true)}
+            onClick={() => navigate('/reset-password?role=super_admin')}
           >
             Forgot password?
           </button>
         )}
       </section>
       <StatusModal open={Boolean(error)} type="error" title="Login could not be completed" message={error} onClose={() => setError('')} actionLabel="Try again" />
-      {!mfaFactor && recoveryOpen && (
-        <PasswordRecoveryModal open={recoveryOpen} onClose={() => setRecoveryOpen(false)} />
-      )}
     </main>
   )
 }

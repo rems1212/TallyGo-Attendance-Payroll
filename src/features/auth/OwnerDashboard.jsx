@@ -195,6 +195,11 @@ export default function OwnerDashboard() {
     name: session?.user?.user_metadata?.full_name || '',
     email: session?.user?.email || '',
   })
+  const [recoveryMobile, setRecoveryMobile] = useState(session?.user?.phone || session?.user?.user_metadata?.recovery_mobile || '')
+  const [recoverySecret, setRecoverySecret] = useState('')
+  const [recoveryCode, setRecoveryCode] = useState('')
+  const [backupCodes, setBackupCodes] = useState([])
+  const [recoveryFactorBusy, setRecoveryFactorBusy] = useState(false)
 
   useEffect(() => {
     if (tabStorageKey) localStorage.setItem(tabStorageKey, tab)
@@ -716,6 +721,81 @@ export default function OwnerDashboard() {
       await refreshAccount()
     } catch (caughtError) {
       setError(caughtError?.message || 'Unable to save owner profile.')
+    }
+
+    async function registerRecoveryMobile(event) {
+      event.preventDefault()
+      setError('')
+      setNotice('')
+      setRecoveryFactorBusy(true)
+      try {
+        const mobile = recoveryMobile.replace(/\D/g, '').slice(0, 10)
+        if (!/^\d{10}$/.test(mobile)) throw new Error('Enter a valid 10-digit mobile number.')
+        const { data, error: invokeError } = await supabase.functions.invoke('account-recovery', {
+          body: { action: 'register_recovery_mobile', mobile },
+        })
+        if (invokeError) throw invokeError
+        setNotice(data?.message || 'Registered mobile recovery method updated.')
+      } catch (caughtError) {
+        setError(caughtError?.message || 'Unable to register mobile recovery.')
+      } finally {
+        setRecoveryFactorBusy(false)
+      }
+    }
+
+    async function startTotpEnrollment() {
+      setError('')
+      setNotice('')
+      setRecoveryFactorBusy(true)
+      try {
+        const { data, error: invokeError } = await supabase.functions.invoke('account-recovery', {
+          body: { action: 'enroll_totp' },
+        })
+        if (invokeError) throw invokeError
+        setRecoverySecret(data?.secret || '')
+        setRecoveryCode('')
+        setNotice('Add the secret to an authenticator app, then enter the 6-digit code to verify it.')
+      } catch (caughtError) {
+        setError(caughtError?.message || 'Unable to create an authenticator recovery factor.')
+      } finally {
+        setRecoveryFactorBusy(false)
+      }
+    }
+
+    async function verifyTotpEnrollment(event) {
+      event.preventDefault()
+      setError('')
+      setRecoveryFactorBusy(true)
+      try {
+        const { error: invokeError } = await supabase.functions.invoke('account-recovery', {
+          body: { action: 'verify_totp_enrollment', code: recoveryCode },
+        })
+        if (invokeError) throw invokeError
+        setRecoverySecret('')
+        setRecoveryCode('')
+        setNotice('Authenticator recovery factor verified.')
+      } catch (caughtError) {
+        setError(caughtError?.message || 'The authenticator code could not be verified.')
+      } finally {
+        setRecoveryFactorBusy(false)
+      }
+    }
+
+    async function generateBackupCodes() {
+      setError('')
+      setRecoveryFactorBusy(true)
+      try {
+        const { data, error: invokeError } = await supabase.functions.invoke('account-recovery', {
+          body: { action: 'generate_backup_codes' },
+        })
+        if (invokeError) throw invokeError
+        setBackupCodes(Array.isArray(data?.codes) ? data.codes : [])
+        setNotice('Store these backup codes securely. Each code works once.')
+      } catch (caughtError) {
+        setError(caughtError?.message || 'Unable to generate backup recovery codes.')
+      } finally {
+        setRecoveryFactorBusy(false)
+      }
     }
   }
 
@@ -1974,14 +2054,48 @@ export default function OwnerDashboard() {
             )}
 
             {tab === 'profile' && (
-              <form className="max-w-2xl rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveOwnerProfile}>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Account details</p>
-                <h2 className="mt-1 font-heading text-xl font-bold text-obsidian">Owner profile</h2>
-                <label className="field-label mt-5">Your name<input className="field-input" value={profileForm.name} onChange={(event) => setProfileForm({ ...profileForm, name: event.target.value })} maxLength={120} required /></label>
-                <label className="field-label mt-4">Login email<input className="field-input" type="email" value={profileForm.email} onChange={(event) => setProfileForm({ ...profileForm, email: event.target.value })} required /></label>
-                <p className="mt-3 text-sm text-slate-500">Changing your email may require confirmation from Supabase Auth.</p>
-                <button type="submit" className="btn-primary mt-5">Save profile</button>
-              </form>
+              <div className="max-w-2xl space-y-5">
+                <form className="rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveOwnerProfile}>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Account details</p>
+                  <h2 className="mt-1 font-heading text-xl font-bold text-obsidian">Owner profile</h2>
+                  <label className="field-label mt-5">Your name<input className="field-input" value={profileForm.name} onChange={(event) => setProfileForm({ ...profileForm, name: event.target.value })} maxLength={120} required /></label>
+                  <label className="field-label mt-4">Login email<input className="field-input" type="email" value={profileForm.email} onChange={(event) => setProfileForm({ ...profileForm, email: event.target.value })} required /></label>
+                  <p className="mt-3 text-sm text-slate-500">Changing your email may require confirmation from Supabase Auth.</p>
+                  <button type="submit" className="btn-primary mt-5">Save profile</button>
+                </form>
+                <section className="rounded-card border border-slate-200 bg-white p-5 shadow-card">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Password recovery</p>
+                  <h2 className="mt-1 font-heading text-xl font-bold text-obsidian">Recovery factors</h2>
+                  <form className="mt-5" onSubmit={registerRecoveryMobile}>
+                    <label className="field-label">Registered mobile number
+                      <input className="field-input" inputMode="tel" maxLength={10} value={recoveryMobile} onChange={(event) => setRecoveryMobile(event.target.value.replace(/\D/g, '').slice(0, 10))} />
+                    </label>
+                    <button className="btn-secondary mt-3" type="submit" disabled={recoveryFactorBusy}>Register mobile</button>
+                  </form>
+                  <div className="mt-5 border-t border-slate-100 pt-5">
+                    <p className="text-sm font-semibold text-obsidian">Authenticator app</p>
+                    <button className="btn-secondary mt-3" type="button" onClick={startTotpEnrollment} disabled={recoveryFactorBusy}>Set up / replace TOTP</button>
+                    {recoverySecret && (
+                      <form className="mt-4 space-y-3" onSubmit={verifyTotpEnrollment}>
+                        <p className="break-all rounded-control border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800">Secret: <span className="font-mono font-bold">{recoverySecret}</span></p>
+                        <label className="field-label">6-digit verification code
+                          <input className="field-input text-center" inputMode="numeric" maxLength={6} value={recoveryCode} onChange={(event) => setRecoveryCode(event.target.value.replace(/\D/g, '').slice(0, 6))} required />
+                        </label>
+                        <button className="btn-primary" type="submit" disabled={recoveryFactorBusy}>Verify authenticator</button>
+                      </form>
+                    )}
+                  </div>
+                  <div className="mt-5 border-t border-slate-100 pt-5">
+                    <p className="text-sm font-semibold text-obsidian">Single-use backup codes</p>
+                    <button className="btn-secondary mt-3" type="button" onClick={generateBackupCodes} disabled={recoveryFactorBusy}>Generate new backup codes</button>
+                    {backupCodes.length > 0 && (
+                      <div className="mt-4 grid grid-cols-2 gap-2 rounded-control border border-amber-200 bg-amber-50 p-3" aria-label="Backup recovery codes">
+                        {backupCodes.map((code) => <code className="text-center text-sm font-bold text-amber-900" key={code}>{code}</code>)}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              </div>
             )}
 
             {tab === 'payroll' && (
