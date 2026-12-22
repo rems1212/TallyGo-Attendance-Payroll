@@ -27,7 +27,7 @@ The repository deploys through `.github/workflows/deploy-pages.yml`. Set the rep
 
 For owner email confirmation and password recovery, set the Supabase Auth Site URL to `https://rems1212.github.io/TallyGo-Attendance-Payroll/` and add that same URL to the allowed Redirect URLs without removing existing development or production entries. Auth emails from a local `localhost` development session redirect to the public GitHub Pages URL instead of sending an unreachable localhost link to a phone. Emails sent from a deployed app use that deployment's base URL. If using a different public deployment domain, set `VITE_AUTH_REDIRECT_URL` to its HTTPS base URL in the app environment and add that URL to Supabase's allowed Redirect URLs.
 
-Owner/Manager and Super Admin login pages both offer password recovery in a popup: enter the registered email, verify the 6-digit code, then set and confirm a new password. In Supabase **Authentication → Email Templates → Reset Password**, use `{{ .Token }}` for the one-time code instead of relying only on `{{ .ConfirmationURL }}`; for example: `<h2>Reset your TallyGo password</h2><p>Enter this 6-digit code in the app:</p><p><strong>{{ .Token }}</strong></p>`. A custom SMTP sender is required for reliable delivery and to raise the built-in email limit. The older link-based `/reset-password` route remains available for recovery links already sent.
+Owner/Manager and Super Admin login pages link to the in-app `#/reset-password` flow. Recovery requires a registered authenticator TOTP or single-use backup code; the reset token and password update are handled server-side. Super Admin recovery is allowlist-checked and its factor settings are available only in the authenticated, MFA-protected Master Control dashboard. Owners can configure recovery factors from Owner Profile. Mobile recovery is optional and requires a verified Supabase Auth phone plus server-side SMS provider configuration.
 
 ## Supabase Migrations
 
@@ -81,22 +81,22 @@ Apply `202612220001_secure_account_recovery.sql`, then deploy the `account-recov
 supabase functions deploy account-recovery
 ```
 
-Configure these server-only Edge Function secrets:
+Generate two different secrets locally (keep the output private):
 
 ```powershell
-supabase secrets set ACCOUNT_RECOVERY_HMAC_SECRET="<random-32-byte-or-longer-secret>"
-supabase secrets set ACCOUNT_RECOVERY_TOTP_ENCRYPTION_KEY="<64-character-hex-key>"
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Optional registered mobile OTP support:
+Use one generated value for `ACCOUNT_RECOVERY_HMAC_SECRET`. Generate a separate value for `ACCOUNT_RECOVERY_TOTP_ENCRYPTION_KEY`. Set both as server-only Edge Function secrets in Supabase Dashboard or with the Supabase CLI:
 
 ```powershell
-supabase secrets set TWILIO_ACCOUNT_SID="<sid>"
-supabase secrets set TWILIO_AUTH_TOKEN="<token>"
-supabase secrets set TWILIO_FROM_NUMBER="<twilio-phone-number>"
+supabase secrets set ACCOUNT_RECOVERY_HMAC_SECRET="<first-random-value>"
+supabase secrets set ACCOUNT_RECOVERY_TOTP_ENCRYPTION_KEY="<second-random-value>"
 ```
 
-Never add recovery secrets or service-role keys to `VITE_` variables. Recovery password changes, factor verification, reset-token consumption, and global session revocation are handled only by the Edge Function with the Supabase service role.
+For optional SMS delivery, configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` as server-only Edge Function secrets. The mobile number must already be verified on the user's Supabase Auth account before it can be registered for recovery.
+
+Never add recovery secrets or service-role keys to `VITE_` variables. The Edge Function verifies factors, enforces database-backed IP/account rate limits, consumes reset tokens atomically, updates passwords via the Admin API, and revokes Auth sessions server-side. TOTP and backup-code use are protected against replay; backup codes are hashed at rest and shown only once.
 
 ### Super Admin Provisioning
 

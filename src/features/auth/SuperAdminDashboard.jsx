@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
 import Icon from '../../components/ui/Icon'
 import StatusModal from '../../components/ui/StatusModal'
+import RecoveryFactorSettings from './RecoveryFactorSettings'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 
@@ -92,6 +93,7 @@ export default function SuperAdminDashboard() {
         {loading ? (
           <p className="rounded-card border border-slate-200 bg-white p-6 text-sm text-slate-600">Loading shops...</p>
         ) : (
+          <div className="space-y-5">
           <div className="overflow-hidden rounded-card border border-slate-200 bg-white shadow-card">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -133,6 +135,8 @@ export default function SuperAdminDashboard() {
                 </tbody>
               </table>
             </div>
+          </div>
+          <RecoveryFactorSettings role="super_admin" />
           </div>
         )}
         </div>

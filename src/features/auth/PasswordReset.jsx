@@ -55,9 +55,10 @@ export default function PasswordReset() {
     setError('')
     setSubmitting(true)
     try {
-      await supabase.functions.invoke('account-recovery', {
+      const { error: invokeError } = await supabase.functions.invoke('account-recovery', {
         body: { action: 'send_mobile', challengeId },
       })
+      if (invokeError) throw invokeError
       setFactor('mobile')
       setCode('')
     } catch {
@@ -100,12 +101,13 @@ export default function PasswordReset() {
               You used a backup recovery code. Sign in and regenerate your backup recovery codes from your account security settings.
             </p>
           )}
-          <div className="mt-6 grid gap-3">
-            <button className="btn-primary w-full" type="button" onClick={() => navigate('/owner/login', { replace: true })}>
-              Owner / Manager Login
-            </button>
-            <button className="btn-secondary w-full" type="button" onClick={() => navigate('/master-control/login', { replace: true })}>
-              Super Admin Login
+          <div className="mt-6">
+            <button
+              className="btn-primary w-full"
+              type="button"
+              onClick={() => navigate(role === 'super_admin' ? '/master-control/login' : '/owner/login', { replace: true })}
+            >
+              {role === 'super_admin' ? 'Super Admin Login' : 'Owner / Manager Login'}
             </button>
           </div>
         </section>
