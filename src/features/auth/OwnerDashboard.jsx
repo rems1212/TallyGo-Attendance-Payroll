@@ -1984,7 +1984,7 @@ export default function OwnerDashboard() {
                   <p className="mt-3 text-sm text-slate-500">Changing your email may require confirmation from Supabase Auth.</p>
                   <button type="submit" className="btn-primary mt-5">Save profile</button>
                 </form>
-                <RecoveryFactorSettings role="owner" />
+                <RecoveryFactorSettings />
               </div>
             )}
 

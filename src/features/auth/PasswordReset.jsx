@@ -11,7 +11,6 @@ export default function PasswordReset() {
   const role = searchParams.get('role') === 'super_admin' ? 'super_admin' : 'owner'
   const [identifier, setIdentifier] = useState('')
   const [challengeId, setChallengeId] = useState('')
-  const [mobileOtpEnabled, setMobileOtpEnabled] = useState(false)
   const [factor, setFactor] = useState('totp')
   const [code, setCode] = useState('')
   const [resetToken, setResetToken] = useState('')
@@ -44,27 +43,9 @@ export default function PasswordReset() {
       })
       if (invokeError) throw invokeError
       setChallengeId(data?.challengeId || '')
-      setMobileOtpEnabled(data?.mobileOtpEnabled === true)
       setStep('factor')
     } catch (caughtError) {
       setError(caughtError?.message || RECOVERY_GENERIC_MESSAGE)
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  async function sendMobileCode() {
-    setError('')
-    setSubmitting(true)
-    try {
-      const { error: invokeError } = await supabase.functions.invoke('account-recovery', {
-        body: { action: 'send_mobile', challengeId },
-      })
-      if (invokeError) throw invokeError
-      setFactor('mobile')
-      setCode('')
-    } catch {
-      setError(RECOVERY_GENERIC_MESSAGE)
     } finally {
       setSubmitting(false)
     }
@@ -198,18 +179,15 @@ export default function PasswordReset() {
                 </button>
               ))}
             </div>
-            {role === 'owner' && mobileOtpEnabled ? (
-              <button className="mt-3 w-full text-sm font-semibold text-cobalt" type="button" onClick={sendMobileCode} disabled={submitting}>
-                Send registered mobile OTP
-              </button>
-            ) : role === 'owner' ? (
-              <p className="mt-3 rounded-control border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600" role="status">
-                SMS recovery is not enabled yet. Use your authenticator app or a backup code.
-              </p>
-            ) : null}
+            <p className="mt-3 rounded-control border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600" role="status">
+              SMS/WhatsApp recovery is disabled. Only an enrolled authenticator or saved backup code can be used.
+            </p>
+            <p className="mt-3 text-sm text-slate-600">
+              If you never enrolled either factor or no longer have access to them, self-service reset is unavailable. Contact TallyGo support for controlled recovery.
+            </p>
             <form className="mt-5 space-y-4" onSubmit={verifyFactor}>
               <label className="field-label">
-                {factor === 'backup' ? 'Backup recovery code' : factor === 'mobile' ? 'Mobile 6-digit code' : '6-digit authenticator code'}
+                {factor === 'backup' ? 'Backup recovery code' : '6-digit authenticator code'}
                 <input
                   className="field-input text-center"
                   value={code}

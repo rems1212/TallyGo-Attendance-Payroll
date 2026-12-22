@@ -136,7 +136,7 @@ export default function SuperAdminDashboard() {
               </table>
             </div>
           </div>
-          <RecoveryFactorSettings role="super_admin" />
+          <RecoveryFactorSettings />
           </div>
         )}
         </div>

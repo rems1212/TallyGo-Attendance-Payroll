@@ -19,14 +19,26 @@ test('recovery responses stay intentionally generic', () => {
   assert.doesNotMatch(RECOVERY_GENERIC_MESSAGE, /not found|does not exist|unknown account/i)
 })
 
-test('mobile recovery is advertised only when server-side SMS delivery is configured', () => {
+test('recovery accepts only TOTP and backup codes, with SMS and WhatsApp disabled', () => {
   const root = process.cwd()
   const edgeFunction = fs.readFileSync(path.join(root, 'supabase/functions/account-recovery/index.ts'), 'utf8')
   const resetPage = fs.readFileSync(path.join(root, 'src/features/auth/PasswordReset.jsx'), 'utf8')
-  assert.match(edgeFunction, /mobileOtpEnabled:\s*Boolean\(twilioSid\s*&&\s*twilioToken\s*&&\s*twilioFrom\)/)
-  assert.match(resetPage, /setMobileOtpEnabled\(data\?\.mobileOtpEnabled === true\)/)
-  assert.match(resetPage, /SMS recovery is not enabled yet/)
-  assert.match(resetPage, /role === 'owner' && mobileOtpEnabled/)
+  const factorSettings = fs.readFileSync(path.join(root, 'src/features/auth/RecoveryFactorSettings.jsx'), 'utf8')
+  assert.doesNotMatch(edgeFunction, /TWILIO_|send_mobile|register_recovery_mobile|factor === 'mobile'/)
+  assert.doesNotMatch(resetPage, /send_mobile|mobileOtpEnabled|factor === 'mobile'/)
+  assert.match(resetPage, /SMS\/WhatsApp recovery is disabled/)
+  assert.match(resetPage, /self-service reset is unavailable/)
+  assert.doesNotMatch(factorSettings, /register_recovery_mobile|Register verified mobile/)
+})
+
+test('backup codes are generated in a ten-code batch and replaced server-side', () => {
+  const root = process.cwd()
+  const edgeFunction = fs.readFileSync(path.join(root, 'supabase/functions/account-recovery/index.ts'), 'utf8')
+  const migration = fs.readFileSync(path.join(root, 'supabase/migrations/202612220001_secure_account_recovery.sql'), 'utf8')
+  assert.match(edgeFunction, /Array\.from\(\{ length: 10 \}/)
+  assert.match(edgeFunction, /account_recovery_replace_backup_codes/)
+  assert.match(migration, /array_length\(input_code_hashes, 1\).*<> 10/s)
+  assert.match(migration, /code_hash text not null/)
 })
 
 test('strong recovery passwords require 12 characters and all character classes', () => {
@@ -46,7 +58,12 @@ test('the recovery edge function uses replay protection and global session revoc
   assert.match(source, /account_recovery_revoke_sessions/)
   assert.match(source, /updateUserById\(token\.user_id, \{ password \}\)/)
   assert.match(source, /failed_attempts >= 5/)
+  assert.match(source, /challengeLifetimeMs = 15 \* 60 \* 1000/)
+  assert.match(source, /resetLifetimeMs = 15 \* 60 \* 1000/)
   assert.match(source, /consumed_at/)
+  assert.match(source, /\.from\('super_admins'\)/)
+  assert.match(source, /role === 'super_admin' && aal !== 'aal2'/)
+  assert.match(source, /role !== token\.recovery_role/)
   assert.match(migration, /delete from auth\.sessions where user_id = input_user_id/i)
   assert.doesNotMatch(source, /auth\.admin\.signOut/)
 })

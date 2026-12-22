@@ -4,9 +4,6 @@ const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 const recoverySecret = Deno.env.get('ACCOUNT_RECOVERY_HMAC_SECRET') || ''
 const totpEncryptionHex = Deno.env.get('ACCOUNT_RECOVERY_TOTP_ENCRYPTION_KEY') || ''
-const twilioSid = Deno.env.get('TWILIO_ACCOUNT_SID')
-const twilioToken = Deno.env.get('TWILIO_AUTH_TOKEN')
-const twilioFrom = Deno.env.get('TWILIO_FROM_NUMBER')
 const challengeLifetimeMs = 15 * 60 * 1000
 const resetLifetimeMs = 15 * 60 * 1000
 
@@ -218,18 +215,6 @@ function validatePassword(password: string) {
   return ''
 }
 
-function randomOtp() {
-  const range = 900000
-  const limit = Math.floor(0x100000000 / range) * range
-  const buffer = new Uint32Array(1)
-  let value = 0
-  do {
-    crypto.getRandomValues(buffer)
-    value = buffer[0]
-  } while (value >= limit)
-  return String(100000 + (value % range))
-}
-
 function constantTimeEqual(left: string, right: string) {
   if (left.length !== right.length) return false
   let difference = 0
@@ -237,32 +222,6 @@ function constantTimeEqual(left: string, right: string) {
     difference |= left.charCodeAt(index) ^ right.charCodeAt(index)
   }
   return difference === 0
-}
-
-async function sendMobileOtp(challengeId: string, identifier: string) {
-  if (!twilioSid || !twilioToken || !twilioFrom) return false
-  if (!serviceClient) return false
-  const otp = randomOtp()
-  const otpHash = await keyedHash(otp)
-  const { error: updateError } = await serviceClient.from('account_recovery_challenges')
-    .update({
-      mobile_otp_hash: otpHash,
-      mobile_otp_expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
-    })
-    .eq('id', challengeId)
-    .is('consumed_at', null)
-  if (updateError) throw new Error(`Mobile recovery code storage failed (${updateError.code || 'unknown'}).`)
-  const params = new URLSearchParams({ To: identifier, From: twilioFrom, Body: `Your TallyGo recovery code is ${otp}. It expires in 5 minutes.` })
-  const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${twilioSid}/Messages.json`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${btoa(`${twilioSid}:${twilioToken}`)}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: params,
-  })
-  if (!response.ok) throw new Error('Registered mobile recovery delivery failed.')
-  return true
 }
 
 async function getBearerUser(request: Request) {
@@ -340,42 +299,7 @@ Deno.serve(async (request) => {
     return respond(200, {
       message: 'If the account is verified, an active recovery method will be available.',
       challengeId,
-      mobileOtpEnabled: Boolean(twilioSid && twilioToken && twilioFrom),
     })
-  }
-
-  if (action === 'send_mobile') {
-    const challengeId = String(body.challengeId || '')
-    if (!challengeId) return respond(200, { message: 'If a registered mobile recovery method is available, a code may be sent.' })
-    const challengeHash = await keyedHash(challengeId)
-    const { data: challenge, error: challengeError } = await serviceClient.from('account_recovery_challenges')
-      .select('id,user_id,recovery_role,account_digest,expires_at,consumed_at')
-      .eq('challenge_hash', challengeHash).maybeSingle()
-    if (challengeError) throw new Error('Recovery challenge lookup failed.')
-    if (!challenge || challenge.consumed_at || new Date(challenge.expires_at).getTime() <= Date.now()) {
-      return respond(200, { message: 'If a registered mobile recovery method is available, a code may be sent.' })
-    }
-    if (!await recordLimitedAttempt(challenge.account_digest, source, 'mobile_delivery')) {
-      return respond(429, { message: 'If a registered mobile recovery method is available, a code may be sent. Please wait before trying again.' })
-    }
-    if (!challenge.user_id || challenge.recovery_role !== 'owner'
-      || !await hasRecoveryRole(challenge.user_id, 'owner')) {
-      return respond(200, { message: 'If a registered mobile recovery method is available, a code may be sent.' })
-    }
-    const { data: profile, error: profileError } = await serviceClient.from('account_recovery_profiles')
-      .select('mobile_digest').eq('user_id', challenge.user_id).maybeSingle()
-    if (profileError) throw new Error('Recovery mobile lookup failed.')
-    if (!profile?.mobile_digest) return respond(200, { message: 'If a registered mobile recovery method is available, a code may be sent.' })
-    const { data: userData, error: userError } = await serviceClient.auth.admin.getUserById(challenge.user_id)
-    if (userError) throw new Error('Recovery account lookup failed.')
-    const user = userData.user
-    const mobile = normalizeIdentifier(String(user.phone || ''))
-    if (
-      user.phone_confirmed_at
-      && mobile
-      && constantTimeEqual(await keyedHash(mobile), profile.mobile_digest)
-    ) await sendMobileOtp(challenge.id, mobile)
-    return respond(200, { message: 'If a registered mobile recovery method is available, a code may be sent.' })
   }
 
   if (action === 'verify') {
@@ -385,7 +309,7 @@ Deno.serve(async (request) => {
     const code = rawCode.replace(/\D/g, '')
     const challengeHash = await keyedHash(challengeId || 'invalid-challenge')
     const { data: challenge, error } = await serviceClient.from('account_recovery_challenges')
-      .select('id,user_id,recovery_role,account_digest,expires_at,consumed_at,failed_attempts,mobile_otp_hash,mobile_otp_expires_at')
+      .select('id,user_id,recovery_role,account_digest,expires_at,consumed_at,failed_attempts')
       .eq('challenge_hash', challengeHash).maybeSingle()
     if (error) throw new Error('Recovery challenge lookup failed.')
     const accountDigest = challenge?.account_digest || await keyedHash(`invalid:${challengeId || 'unknown'}`)
@@ -417,22 +341,6 @@ Deno.serve(async (request) => {
       if (/^[A-Z0-9-]{8,32}$/i.test(rawCode)) {
         backupCodeHash = await keyedHash(rawCode.replace(/\s/g, '').toUpperCase())
         verified = Boolean(challenge.user_id)
-      }
-    } else if (factor === 'mobile') {
-      if (challenge.user_id && challenge.recovery_role === 'owner' && challenge.mobile_otp_hash
-        && challenge.mobile_otp_expires_at
-        && new Date(challenge.mobile_otp_expires_at).getTime() > Date.now()) {
-        const [profileResult, userResult] = await Promise.all([
-          serviceClient.from('account_recovery_profiles').select('mobile_digest')
-            .eq('user_id', challenge.user_id).maybeSingle(),
-          serviceClient.auth.admin.getUserById(challenge.user_id),
-        ])
-        if (profileResult.error || userResult.error) throw new Error('Recovery mobile verification failed.')
-        const mobile = normalizeIdentifier(String(userResult.data.user.phone || ''))
-        const mobileDigest = profileResult.data?.mobile_digest
-        verified = Boolean(userResult.data.user.phone_confirmed_at && mobileDigest)
-          && constantTimeEqual(await keyedHash(code), challenge.mobile_otp_hash)
-          && constantTimeEqual(await keyedHash(mobile), mobileDigest || '')
       }
     }
 
@@ -554,30 +462,6 @@ Deno.serve(async (request) => {
     if (updateError) throw new Error('Recovery factor verification could not be saved.')
     await audit(user.id, profile.recovery_role, 'totp_factor_verified', source)
     return respond(200, { message: 'Authenticator recovery factor verified.' })
-  }
-
-  if (action === 'register_recovery_mobile') {
-    const authenticated = await getBearerUser(request)
-    if (!authenticated) return respond(401, { error: 'Authentication required.' })
-    const { user } = authenticated
-    const role = await lookupRole(user.id)
-    if (role !== 'owner') {
-      return respond(403, { error: 'Mobile recovery registration is available only for verified owner accounts.' })
-    }
-    const mobile = normalizeIdentifier(String(body.mobile || ''))
-    if (!/^\+91\d{10}$/.test(mobile)) return respond(400, { error: 'Enter a valid 10-digit Indian mobile number.' })
-    if (!user.phone_confirmed_at || normalizeIdentifier(String(user.phone || '')) !== mobile) {
-      return respond(400, { error: 'Verify this number with Supabase Auth before registering it for recovery.' })
-    }
-    const { error: profileError } = await serviceClient.from('account_recovery_profiles').upsert({
-      user_id: user.id,
-      recovery_role: role,
-      email_digest: await keyedHash(String(user.email || '').trim().toLowerCase()),
-      mobile_digest: await keyedHash(mobile),
-    })
-    if (profileError) throw new Error('Recovery mobile registration could not be saved.')
-    await audit(user.id, role, 'recovery_mobile_registered', source)
-    return respond(200, { message: 'Registered mobile recovery method updated.' })
   }
 
   if (action === 'sync_recovery_email') {

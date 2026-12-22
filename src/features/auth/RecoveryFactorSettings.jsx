@@ -1,16 +1,13 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 
-export default function RecoveryFactorSettings({ role }) {
-  const [mobile, setMobile] = useState('')
+export default function RecoveryFactorSettings() {
   const [secret, setSecret] = useState('')
   const [code, setCode] = useState('')
   const [backupCodes, setBackupCodes] = useState([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const isOwner = role === 'owner'
-
   useEffect(() => {
     let active = true
     supabase.functions.invoke('account-recovery', { body: { action: 'sync_recovery_email' } })
@@ -22,26 +19,6 @@ export default function RecoveryFactorSettings({ role }) {
       })
     return () => { active = false }
   }, [])
-
-  async function registerMobile(event) {
-    event.preventDefault()
-    setError('')
-    setNotice('')
-    setBusy(true)
-    try {
-      const digits = mobile.replace(/\D/g, '').slice(-10)
-      if (!/^\d{10}$/.test(digits)) throw new Error('Enter a valid 10-digit Indian mobile number.')
-      const { data, error: invokeError } = await supabase.functions.invoke('account-recovery', {
-        body: { action: 'register_recovery_mobile', mobile: `+91${digits}` },
-      })
-      if (invokeError) throw invokeError
-      setNotice(data?.message || 'Registered mobile recovery method updated.')
-    } catch (caughtError) {
-      setError(caughtError?.message || 'Unable to register mobile recovery.')
-    } finally {
-      setBusy(false)
-    }
-  }
 
   async function beginTotp() {
     setError('')
@@ -104,26 +81,8 @@ export default function RecoveryFactorSettings({ role }) {
       <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Password recovery</p>
       <h2 className="mt-1 font-heading text-xl font-bold text-obsidian">Recovery factors</h2>
       <p className="mt-2 text-sm text-slate-600">
-        Recovery factors are stored and verified by TallyGo’s server. Administrator factor changes require completed MFA.
+        Only authenticator codes and one-time backup codes are supported. Recovery factors are stored and verified by TallyGo’s server. Administrator factor changes require completed MFA.
       </p>
-      {isOwner && (
-        <form className="mt-5" onSubmit={registerMobile}>
-          <label className="field-label">Verified Supabase Auth mobile number
-            <input
-              className="field-input"
-              inputMode="tel"
-              autoComplete="tel"
-              maxLength={16}
-              value={mobile}
-              onChange={(event) => setMobile(event.target.value.replace(/[^\d+ ]/g, '').slice(0, 16))}
-            />
-          </label>
-          <p className="mt-2 text-xs text-slate-500">
-            Optional. This must already be verified on your Auth account. SMS delivery also requires a server-side provider configuration.
-          </p>
-          <button className="btn-secondary mt-3" type="submit" disabled={busy}>Register verified mobile</button>
-        </form>
-      )}
       <div className="mt-5 border-t border-slate-100 pt-5">
         <p className="text-sm font-semibold text-obsidian">Authenticator app</p>
         <button className="btn-secondary mt-3" type="button" onClick={beginTotp} disabled={busy}>
