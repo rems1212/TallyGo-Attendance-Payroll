@@ -25,7 +25,9 @@ React PWA for owner and worker authentication, shop setup, geofenced attendance,
 
 The repository deploys through `.github/workflows/deploy-pages.yml`. Set the repository's Pages source to **GitHub Actions** and add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as Actions secrets. Pushes to `main` build the app in `github-pages` mode and publish `dist`; routes use hash URLs so refreshing a nested route works on GitHub Pages. Never add Supabase service-role or secret keys to Actions secrets used by the frontend.
 
-For owner email confirmation, set the Supabase Auth Site URL to `https://rems1212.github.io/TallyGo-Attendance-Payroll/` and add that same URL to the allowed Redirect URLs without removing existing development or production entries. Owner signup explicitly redirects to the current deployment base URL.
+For owner email confirmation and password recovery, set the Supabase Auth Site URL to `https://rems1212.github.io/TallyGo-Attendance-Payroll/` and add that same URL to the allowed Redirect URLs without removing existing development or production entries. Auth emails from a local `localhost` development session redirect to the public GitHub Pages URL instead of sending an unreachable localhost link to a phone. Emails sent from a deployed app use that deployment's base URL. If using a different public deployment domain, set `VITE_AUTH_REDIRECT_URL` to its HTTPS base URL in the app environment and add that URL to Supabase's allowed Redirect URLs.
+
+Owner/Manager and Super Admin login pages both offer password recovery in a popup: enter the registered email, verify the 6-digit code, then set and confirm a new password. In Supabase **Authentication → Email Templates → Reset Password**, use `{{ .Token }}` for the one-time code instead of relying only on `{{ .ConfirmationURL }}`; for example: `<h2>Reset your TallyGo password</h2><p>Enter this 6-digit code in the app:</p><p><strong>{{ .Token }}</strong></p>`. A custom SMTP sender is required for reliable delivery and to raise the built-in email limit. The older link-based `/reset-password` route remains available for recovery links already sent.
 
 ## Supabase Migrations
 

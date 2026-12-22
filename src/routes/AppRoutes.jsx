@@ -11,6 +11,7 @@ const OwnerDashboard = lazy(() => import('../features/auth/OwnerDashboard'))
 const WorkerDashboard = lazy(() => import('../features/auth/WorkerDashboard'))
 const SuperAdminAuth = lazy(() => import('../features/auth/SuperAdminAuth'))
 const SuperAdminDashboard = lazy(() => import('../features/auth/SuperAdminDashboard'))
+const PasswordReset = lazy(() => import('../features/auth/PasswordReset'))
 const WorkerCameraGate = lazy(() => import('../features/auth/WorkerCameraGate'))
 
 function EntryRoute() {
@@ -35,6 +36,7 @@ export default function AppRoutes() {
         <Route path="/owner/login" element={<OwnerAuth key="owner-login" mode="login" />} />
         <Route path="/staff/login" element={<WorkerAuth />} />
         <Route path="/master-control/login" element={<SuperAdminAuth />} />
+        <Route path="/reset-password" element={<PasswordReset />} />
         <Route path="/owner/dashboard" element={<OwnerRoute><OwnerDashboard /></OwnerRoute>} />
         <Route
           path="/staff/dashboard"

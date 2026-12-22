@@ -3,6 +3,8 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import { AuthContext } from './AuthContextDefinition'
 import { useIdleTimeout } from './useIdleTimeout'
 import { getOwnerActivityKey, LAST_ROLE_KEY } from '../utils/sessionTimeout'
+import { getAuthRedirectUrl } from '../utils/authRedirect'
+import { PASSWORD_RECOVERY_MODAL_KEY } from '../utils/authRecovery'
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
@@ -102,6 +104,21 @@ export function AuthProvider({ children }) {
     }
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        if (sessionStorage.getItem(PASSWORD_RECOVERY_MODAL_KEY) === 'true') {
+          void hydrateSession(nextSession).catch((error) => {
+            console.error('Unable to load the password recovery session:', error?.message || 'Unknown error')
+          })
+          return
+        }
+        if (window.location.pathname.includes('/TallyGo-Attendance-Payroll/')) {
+          window.location.hash = '/reset-password'
+        } else {
+          window.history.replaceState({}, '', '/reset-password')
+          window.location.reload()
+        }
+        return
+      }
       if (event === 'SIGNED_IN' && nextSession?.user?.id) {
         localStorage.setItem(getOwnerActivityKey(nextSession.user.id), String(Date.now()))
       }
@@ -170,7 +187,12 @@ export function AuthProvider({ children }) {
       password,
       options: {
         data: { shop_name: normalizedShopName, business_type: businessType },
-        emailRedirectTo: new URL(import.meta.env.BASE_URL, window.location.origin).href,
+        emailRedirectTo: getAuthRedirectUrl({
+          origin: window.location.origin,
+          baseUrl: import.meta.env.BASE_URL,
+          hostname: window.location.hostname,
+          configuredUrl: import.meta.env.VITE_AUTH_REDIRECT_URL,
+        }),
       },
     })
     if (error) {

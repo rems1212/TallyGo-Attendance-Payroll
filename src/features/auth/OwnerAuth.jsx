@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
 import SelectField from '../../components/ui/SelectField'
 import StatusModal from '../../components/ui/StatusModal'
+import PasswordRecoveryModal from './PasswordRecoveryModal'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabaseConfigError } from '../../lib/supabase'
 
@@ -18,6 +19,7 @@ export default function OwnerAuth({ mode }) {
   const [notice, setNotice] = useState('')
   const [createdWorkspace, setCreatedWorkspace] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [recoveryOpen, setRecoveryOpen] = useState(false)
 
   async function submit(event) {
     event.preventDefault()
@@ -146,6 +148,15 @@ export default function OwnerAuth({ mode }) {
         )}
         {!createdWorkspace && (
           <>
+            {!isSignup && (
+              <button
+                className="mt-4 min-h-11 w-full text-sm font-semibold text-cobalt"
+                type="button"
+                onClick={() => setRecoveryOpen(true)}
+              >
+                Forgot password?
+              </button>
+            )}
             <button
               className="mt-5 min-h-11 w-full text-sm font-semibold text-cobalt"
               type="button"
@@ -180,6 +191,9 @@ export default function OwnerAuth({ mode }) {
         actionLabel={createdWorkspace ? 'Continue to login' : 'OK'}
         onAction={createdWorkspace ? () => { setNotice(''); navigate('/owner/login') } : () => setNotice('')}
       />
+      {!isSignup && recoveryOpen && (
+        <PasswordRecoveryModal open={recoveryOpen} onClose={() => setRecoveryOpen(false)} />
+      )}
     </main>
   )
 }
