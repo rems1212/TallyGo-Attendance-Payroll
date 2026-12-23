@@ -4,10 +4,14 @@ import { useAuth } from '../../auth/useAuth'
 import CodexLogo from '../../components/brand/CodexLogo'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import Icon from '../../components/ui/Icon'
+import ListPagination from '../../components/ui/ListPagination'
 import RecoveryFactorSettings from './RecoveryFactorSettings'
 import StatusModal from '../../components/ui/StatusModal'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
-import { filterWorkspaces, getWorkspaceMetrics } from '../../utils/superAdminDashboard'
+import { paginateItems } from '../../utils/listFilters'
+import { filterWorkspaces, getWorkspaceMetricRows, getWorkspaceMetrics } from '../../utils/superAdminDashboard'
+
+const listPageSize = 10
 
 const navigation = [
   { id: 'overview', label: 'Overview', icon: 'dashboard' },
@@ -49,7 +53,7 @@ function StatusBadge({ status }) {
   )
 }
 
-function MetricCard({ label, value, detail, icon, tone = 'blue' }) {
+function MetricCard({ label, value, detail, icon, tone = 'blue', onClick }) {
   const tones = {
     blue: 'bg-blue-50 text-blue-700 ring-blue-100',
     green: 'bg-emerald-50 text-emerald-700 ring-emerald-100',
@@ -58,10 +62,16 @@ function MetricCard({ label, value, detail, icon, tone = 'blue' }) {
     slate: 'bg-slate-100 text-slate-700 ring-slate-200',
   }
   return (
-    <article className="rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-5">
+    <button
+      type="button"
+      className="group w-full rounded-card border border-slate-200 bg-white p-4 text-left shadow-card transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 sm:p-5"
+      onClick={onClick}
+      aria-haspopup="dialog"
+      aria-label={`${label}: ${value}. View details`}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-sm font-medium text-slate-500">{label}</p>
+          <p className="text-sm font-medium text-slate-500 group-hover:text-blue-800">{label}</p>
           <p className="mt-2 text-2xl font-bold tabular-nums text-obsidian sm:text-3xl">{value}</p>
           <p className="mt-1 text-xs text-slate-500">{detail}</p>
         </div>
@@ -69,7 +79,66 @@ function MetricCard({ label, value, detail, icon, tone = 'blue' }) {
           <Icon name={icon} size={19} />
         </span>
       </div>
-    </article>
+    </button>
+  )
+}
+
+function MetricDetailsModal({ metric, rows, page, onPageChange, onClose, onSelectShop }) {
+  if (!metric) return null
+
+  const details = {
+    workspaces: ['All workspaces', 'Platform access and worker totals by workspace.'],
+    active: ['Active workspaces', 'Workspaces with access currently enabled.'],
+    trial: ['Workspaces on trial', 'Trial workspaces and their current end dates.'],
+    suspended: ['Suspended workspaces', 'Workspaces whose access is currently paused.'],
+    workers: ['Workers by workspace', 'Workspace-level counts only; no individual worker records are shown.'],
+    newThisWeek: ['New workspaces this week', 'Workspaces created within the last seven days.'],
+  }[metric] || ['Workspace details', 'Workspace-level platform information.']
+
+  const visibleRows = paginateItems(rows, page, listPageSize)
+
+  return (
+    <div className="fixed inset-0 z-[130] flex items-center justify-center bg-obsidian/45 p-3 backdrop-blur-sm sm:p-6" role="presentation">
+      <button type="button" className="absolute inset-0 cursor-default" aria-label="Close metric details" onClick={onClose} />
+      <section className="relative flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-card border border-slate-200 bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="metric-details-title">
+        <header className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
+          <div className="min-w-0">
+            <h2 id="metric-details-title" className="font-heading text-lg font-bold text-obsidian sm:text-xl">{details[0]}</h2>
+            <p className="mt-1 text-sm text-slate-500">{details[1]}</p>
+            <p className="mt-2 text-xs font-semibold text-slate-500">{rows.length} workspace{rows.length === 1 ? '' : 's'}</p>
+          </div>
+          <button type="button" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-obsidian" onClick={onClose} aria-label="Close metric details">
+            <Icon name="close" size={20} />
+          </button>
+        </header>
+        <div className="min-h-0 overflow-y-auto px-5">
+          {visibleRows.length ? visibleRows.map((shop) => (
+            <button
+              type="button"
+              key={shop.id}
+              className="flex w-full items-center justify-between gap-4 border-b border-slate-100 py-4 text-left transition hover:bg-slate-50"
+              onClick={() => onSelectShop(shop)}
+            >
+              <span className="min-w-0">
+                <span className="block truncate font-semibold text-obsidian">{shop.shop_name}</span>
+                <span className="mt-1 block truncate text-xs text-slate-500">{shop.business_type} · Created {formatDate(shop.created_at)}</span>
+              </span>
+              <span className="flex shrink-0 flex-col items-end gap-2">
+                <StatusBadge status={shop.plan_status} />
+                <span className="text-xs text-slate-500">{Number(shop.worker_count) || 0} workers</span>
+              </span>
+            </button>
+          )) : (
+            <p className="py-10 text-center text-sm text-slate-500">No workspaces match this metric.</p>
+          )}
+        </div>
+        {rows.length > listPageSize && (
+          <div className="px-5 pb-3">
+            <ListPagination page={page} pageSize={listPageSize} total={rows.length} onPageChange={onPageChange} label="workspaces" />
+          </div>
+        )}
+      </section>
+    </div>
   )
 }
 
@@ -149,6 +218,10 @@ export default function SuperAdminDashboard() {
   const [auditError, setAuditError] = useState('')
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
+  const [workspacePage, setWorkspacePage] = useState(1)
+  const [auditPage, setAuditPage] = useState(1)
+  const [metricDetails, setMetricDetails] = useState(null)
+  const [metricPage, setMetricPage] = useState(1)
   const [selectedShop, setSelectedShop] = useState(null)
   const [pendingAction, setPendingAction] = useState(null)
   const [actionBusy, setActionBusy] = useState(false)
@@ -171,6 +244,7 @@ export default function SuperAdminDashboard() {
   function refreshWorkspaces() {
     setLoading(true)
     setLoadError('')
+    setWorkspacePage(1)
     void loadWorkspaces()
   }
 
@@ -191,6 +265,7 @@ export default function SuperAdminDashboard() {
   function refreshAudit(limit) {
     setAuditLoading(true)
     setAuditError('')
+    setAuditPage(1)
     void loadAudit(limit)
   }
 
@@ -207,8 +282,30 @@ export default function SuperAdminDashboard() {
     () => filterWorkspaces(shops, search, statusFilter),
     [shops, search, statusFilter],
   )
+  const pagedWorkspaces = useMemo(
+    () => paginateItems(filteredWorkspaces, workspacePage, listPageSize),
+    [filteredWorkspaces, workspacePage],
+  )
+  const pagedAuditEntries = useMemo(
+    () => paginateItems(auditEntries, auditPage, listPageSize),
+    [auditEntries, auditPage],
+  )
+  const metricRows = useMemo(
+    () => metricDetails ? getWorkspaceMetricRows(shops, metricDetails) : [],
+    [shops, metricDetails],
+  )
   const currentSection = navigation.find((item) => item.id === section) || navigation[0]
   const [title, description] = sectionInfo[section] || sectionInfo.overview
+
+  function showMetricDetails(metric) {
+    setMetricDetails(metric)
+    setMetricPage(1)
+  }
+
+  function selectMetricWorkspace(shop) {
+    setMetricDetails(null)
+    setSelectedShop(shop)
+  }
 
   function chooseStatus(shop, status) {
     const trialEndsAt = status === 'trial'
@@ -296,17 +393,22 @@ export default function SuperAdminDashboard() {
       <aside
         className={`fixed inset-y-0 left-0 z-50 flex w-[min(18rem,calc(100vw-2rem))] flex-col border-r border-slate-200 bg-[var(--sidebar-surface)] p-3 shadow-xl transition-transform lg:translate-x-0 ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'} ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-64'}`}
       >
-        <div className="flex min-h-14 items-center justify-between gap-2 px-2">
-          <div className={`flex min-w-0 items-center gap-2 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+        <div className="relative mb-4 flex min-h-32 flex-col items-center justify-center px-2 py-4">
+          <div className={`flex min-w-0 flex-col items-center text-center ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
             <CodexLogo compact />
-            <div className="min-w-0">
-              <p className="truncate font-heading text-sm font-bold text-obsidian">Master Control</p>
-              <p className="truncate text-[11px] font-semibold text-slate-500">TallyGo Platform</p>
+            <div className="mt-1 min-w-0">
+              <p className="truncate font-heading text-base font-bold text-obsidian">Master Control</p>
+              <p className="mt-0.5 truncate text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">TallyGo Platform</p>
             </div>
           </div>
+          {sidebarCollapsed && (
+            <div className="hidden max-w-full items-center justify-center lg:flex">
+              <CodexLogo compact />
+            </div>
+          )}
           <button
             type="button"
-            className="hidden h-9 w-9 shrink-0 place-items-center rounded-control text-slate-600 hover:bg-slate-200 lg:grid"
+            className={`absolute top-2 hidden h-9 w-9 shrink-0 place-items-center rounded-control text-slate-600 transition hover:bg-cobalt/10 hover:text-cobalt lg:grid ${sidebarCollapsed ? 'left-1/2 ml-[-18px]' : 'right-1'}`}
             onClick={() => setSidebarCollapsed((value) => !value)}
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -315,7 +417,7 @@ export default function SuperAdminDashboard() {
           </button>
           <button
             type="button"
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-600 hover:bg-slate-200 lg:hidden"
+            className="absolute right-1 top-2 grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-600 hover:bg-slate-200 lg:hidden"
             onClick={() => setMobileNavOpen(false)}
             aria-label="Close navigation"
           >
@@ -323,29 +425,37 @@ export default function SuperAdminDashboard() {
           </button>
         </div>
 
-        <div className="mt-5 rounded-control border border-blue-100 bg-blue-50 px-3 py-3">
+        <div className="rounded-control border border-blue-100 bg-blue-50 px-3 py-3">
           <p className={`text-[10px] font-bold uppercase tracking-[0.16em] text-blue-700 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>Restricted access</p>
           <p className={`mt-1 text-xs leading-5 text-blue-900 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>Platform operations · MFA protected</p>
           {sidebarCollapsed && <span className="hidden text-center text-xs font-bold text-blue-800 lg:block">MFA</span>}
         </div>
 
-        <nav className="mt-5 space-y-1" aria-label="Super Admin sections">
-          {navigation.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              onClick={() => navigateTo(item.id)}
-              aria-current={section === item.id ? 'page' : undefined}
-              title={sidebarCollapsed ? item.label : undefined}
-              className={`flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${section === item.id ? 'bg-blue-100 text-blue-800' : 'text-slate-600 hover:bg-slate-100 hover:text-obsidian'} ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''}`}
-            >
-              <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${section === item.id ? 'bg-blue-700 text-white' : 'text-slate-500'}`}>
-                <Icon name={item.icon} size={18} />
-              </span>
-              <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{item.label}</span>
-            </button>
-          ))}
-        </nav>
+        <div className="relative mt-5">
+          <span
+            className={`owner-sidebar-indicator ${sidebarCollapsed ? 'lg:hidden' : ''}`}
+            aria-hidden="true"
+            style={{ transform: `translateY(${Math.max(navigation.findIndex((item) => item.id === section), 0) * 48}px)` }}
+          />
+          <nav className="space-y-1" aria-label="Super Admin sections">
+            {navigation.map((item, index) => (
+              <button
+                type="button"
+                key={item.id}
+                onClick={() => navigateTo(item.id)}
+                aria-current={section === item.id ? 'page' : undefined}
+                title={sidebarCollapsed ? item.label : undefined}
+                style={{ '--item-index': index }}
+                className={`owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''} ${section === item.id ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
+              >
+                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-current transition-all duration-300 ${section === item.id ? 'owner-sidebar-icon-active bg-cobalt text-white' : ''}`}>
+                  <Icon name={item.icon} size={18} />
+                </span>
+                <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
 
         <div className={`mt-auto rounded-control bg-obsidian p-3 text-white ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
           <p className="font-heading text-sm font-bold">TallyGo</p>
@@ -419,12 +529,12 @@ export default function SuperAdminDashboard() {
               ) : (
                 <>
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-                    <MetricCard label="Workspaces" value={metrics.total.toLocaleString('en-IN')} detail="Across TallyGo" icon="store" />
-                    <MetricCard label="Active" value={metrics.active.toLocaleString('en-IN')} detail="Access enabled" icon="activate" tone="green" />
-                    <MetricCard label="On trial" value={metrics.trial.toLocaleString('en-IN')} detail="Trial access" icon="clock" tone="amber" />
-                    <MetricCard label="Suspended" value={metrics.suspended.toLocaleString('en-IN')} detail="Access paused" icon="shield" tone="red" />
-                    <MetricCard label="Workers" value={metrics.workers.toLocaleString('en-IN')} detail="Across all workspaces" icon="users" tone="slate" />
-                    <MetricCard label="New this week" value={metrics.newThisWeek.toLocaleString('en-IN')} detail="Created in last 7 days" icon="calendar" />
+                    <MetricCard label="Workspaces" value={metrics.total.toLocaleString('en-IN')} detail="Across TallyGo" icon="store" onClick={() => showMetricDetails('workspaces')} />
+                    <MetricCard label="Active" value={metrics.active.toLocaleString('en-IN')} detail="Access enabled" icon="activate" tone="green" onClick={() => showMetricDetails('active')} />
+                    <MetricCard label="On trial" value={metrics.trial.toLocaleString('en-IN')} detail="Trial access" icon="clock" tone="amber" onClick={() => showMetricDetails('trial')} />
+                    <MetricCard label="Suspended" value={metrics.suspended.toLocaleString('en-IN')} detail="Access paused" icon="shield" tone="red" onClick={() => showMetricDetails('suspended')} />
+                    <MetricCard label="Workers" value={metrics.workers.toLocaleString('en-IN')} detail="Across all workspaces" icon="users" tone="slate" onClick={() => showMetricDetails('workers')} />
+                    <MetricCard label="New this week" value={metrics.newThisWeek.toLocaleString('en-IN')} detail="Created in last 7 days" icon="calendar" onClick={() => showMetricDetails('newThisWeek')} />
                   </div>
 
                   <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(18rem,0.8fr)]">
@@ -523,11 +633,11 @@ export default function SuperAdminDashboard() {
                     className="field-input min-h-11"
                     type="search"
                     value={search}
-                    onChange={(event) => setSearch(event.target.value)}
+                    onChange={(event) => { setSearch(event.target.value); setWorkspacePage(1) }}
                     placeholder="Search name, type, or owner ID"
                   />
                   <label className="sr-only" htmlFor="workspace-status">Filter by access status</label>
-                  <select id="workspace-status" className="field-input min-h-11" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+                  <select id="workspace-status" className="field-input min-h-11" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setWorkspacePage(1) }}>
                     <option value="all">All statuses</option>
                     <option value="active">Active</option>
                     <option value="trial">Trial</option>
@@ -553,7 +663,7 @@ export default function SuperAdminDashboard() {
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredWorkspaces.map((shop) => (
+                        {pagedWorkspaces.map((shop) => (
                           <tr key={shop.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70">
                             <td className="px-3 py-4">
                               <p className="font-semibold text-obsidian">{shop.shop_name}</p>
@@ -573,7 +683,7 @@ export default function SuperAdminDashboard() {
                     </table>
                   </div>
                   <div className="space-y-3 lg:hidden">
-                    {filteredWorkspaces.map((shop) => (
+                    {pagedWorkspaces.map((shop) => (
                       <article key={shop.id} className="rounded-control border border-slate-200 p-4">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
@@ -591,6 +701,7 @@ export default function SuperAdminDashboard() {
                       </article>
                     ))}
                   </div>
+                  <ListPagination page={workspacePage} pageSize={listPageSize} total={filteredWorkspaces.length} onPageChange={setWorkspacePage} label="workspaces" />
                 </>
               ) : (
                 <div className="rounded-control bg-slate-50 px-4 py-10 text-center">
@@ -623,9 +734,14 @@ export default function SuperAdminDashboard() {
                   </p>
                 </div>
               ) : auditEntries.length ? (
-                <div className="space-y-3">
-                  {auditEntries.map((entry) => <AuditEntry key={entry.id} entry={entry} />)}
-                </div>
+                <>
+                  <div className="space-y-3">
+                    {pagedAuditEntries.map((entry) => <AuditEntry key={entry.id} entry={entry} />)}
+                  </div>
+                  {auditEntries.length > listPageSize && (
+                    <ListPagination page={auditPage} pageSize={listPageSize} total={auditEntries.length} onPageChange={setAuditPage} label="audit entries" />
+                  )}
+                </>
               ) : (
                 <p className="rounded-control bg-slate-50 p-6 text-center text-sm text-slate-500">No changes have been recorded yet.</p>
               )}
@@ -642,6 +758,15 @@ export default function SuperAdminDashboard() {
           )}
         </div>
       </div>
+
+      <MetricDetailsModal
+        metric={metricDetails}
+        rows={metricRows}
+        page={metricPage}
+        onPageChange={setMetricPage}
+        onClose={() => setMetricDetails(null)}
+        onSelectShop={selectMetricWorkspace}
+      />
 
       {selectedShop && (
         <div className="fixed inset-0 z-[120] flex justify-end bg-obsidian/40 backdrop-blur-[2px]" role="presentation">

@@ -1,19 +1,34 @@
 const DAY_MS = 24 * 60 * 60 * 1000
 
-export function getWorkspaceMetrics(shops, now = new Date()) {
+function isWorkspaceCreatedThisWeek(shop, now) {
+  const createdAt = new Date(shop.created_at).getTime()
   const recentCutoff = now.getTime() - 7 * DAY_MS
+  return Number.isFinite(createdAt) && createdAt >= recentCutoff && createdAt <= now.getTime()
+}
+
+export function getWorkspaceMetrics(shops, now = new Date()) {
   return shops.reduce((metrics, shop) => {
     metrics.total += 1
     metrics[shop.plan_status] = (metrics[shop.plan_status] || 0) + 1
     metrics.workers += Number(shop.worker_count) || 0
 
-    const createdAt = new Date(shop.created_at).getTime()
-    if (Number.isFinite(createdAt) && createdAt >= recentCutoff && createdAt <= now.getTime()) {
-      metrics.newThisWeek += 1
-    }
+    if (isWorkspaceCreatedThisWeek(shop, now)) metrics.newThisWeek += 1
 
     return metrics
   }, { total: 0, active: 0, trial: 0, suspended: 0, workers: 0, newThisWeek: 0 })
+}
+
+export function getWorkspaceMetricRows(shops, metric, now = new Date()) {
+  if (metric === 'active' || metric === 'trial' || metric === 'suspended') {
+    return shops.filter((shop) => shop.plan_status === metric)
+  }
+  if (metric === 'workers') {
+    return shops.filter((shop) => (Number(shop.worker_count) || 0) > 0)
+  }
+  if (metric === 'newThisWeek') {
+    return shops.filter((shop) => isWorkspaceCreatedThisWeek(shop, now))
+  }
+  return shops
 }
 
 export function filterWorkspaces(shops, query, status) {

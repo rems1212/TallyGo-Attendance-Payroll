@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { filterWorkspaces, getWorkspaceMetrics } from '../src/utils/superAdminDashboard.js'
+import { filterWorkspaces, getWorkspaceMetricRows, getWorkspaceMetrics } from '../src/utils/superAdminDashboard.js'
 
 const now = new Date('2026-12-23T12:00:00.000Z')
 const shops = [
@@ -31,6 +31,13 @@ test('workspace search and plan filter compose without exposing other records', 
     filterWorkspaces(shops, 'owner-c', 'active').map((shop) => shop.id),
     [],
   )
+})
+
+test('overview metric details return matching workspace-level rows', () => {
+  assert.deepEqual(getWorkspaceMetricRows(shops, 'active', now).map((shop) => shop.id), ['one'])
+  assert.deepEqual(getWorkspaceMetricRows(shops, 'workers', now).map((shop) => shop.id), ['one', 'two', 'three'])
+  assert.deepEqual(getWorkspaceMetricRows(shops, 'newThisWeek', now).map((shop) => shop.id), ['one'])
+  assert.deepEqual(getWorkspaceMetricRows(shops, 'workspaces', now).map((shop) => shop.id), ['one', 'two', 'three'])
 })
 
 test('workspace audit migration records changes and limits access to AAL2 Super Admins', () => {
