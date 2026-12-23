@@ -1,4 +1,4 @@
-export default function ConfirmModal({ open, title = 'Confirm action', message, confirmLabel = 'Confirm', onConfirm, onCancel }) {
+export default function ConfirmModal({ open, title = 'Confirm action', message, confirmLabel = 'Confirm', confirmDisabled = false, onConfirm, onCancel }) {
   if (!open) return null
 
   return (
@@ -13,7 +13,7 @@ export default function ConfirmModal({ open, title = 'Confirm action', message, 
         <p className="mt-2 text-sm leading-6 text-slate-600">{message}</p>
         <div className="mt-6 grid grid-cols-2 gap-3">
           <button type="button" className="btn-secondary w-full px-3" onClick={onCancel}>Cancel</button>
-          <button type="button" className="btn-primary w-full px-3" onClick={onConfirm}>{confirmLabel}</button>
+          <button type="button" className="btn-primary w-full px-3" onClick={onConfirm} disabled={confirmDisabled}>{confirmLabel}</button>
         </div>
       </div>
     </div>

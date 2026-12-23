@@ -41,6 +41,7 @@ Owner/Manager and Super Admin login pages link to the in-app `#/reset-password` 
 - `202612170002_clock_out_earnings_auto.sql`: checkout location and worked/earned fields, race-safe server clock-out, and automatic missed clock-out after shift-end + 180 minutes.
 - `202612170003_salary_payout_ledger.sql`: owner-scoped salary payout records, covered period, actual payout date, payment mode, and payout history access.
 - `202612220001_secure_account_recovery.sql`: owner and controlled Super Admin recovery profiles, hashed backup codes, short-lived challenges/reset tokens, rate-limit attempts, and audit records.
+- `202612230001_super_admin_audit_log.sql`: AAL2-protected Super Admin audit history for workspace status and trial changes.
 
 Apply only migrations that are not already present in the target database, in version order. The Phase 1 corrective migration must succeed before the operational migration. Review both corrective migrations against the target catalog before applying them; neither reruns the initial schema migration.
 If PostgREST still returns a missing-relation/function response after applying it, verify that `public` is included in the project's **API → Exposed schemas** setting and that the schema cache has reloaded.
