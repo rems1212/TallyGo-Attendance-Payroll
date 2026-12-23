@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react'
+import { useAuth } from '../../auth/useAuth'
 import { supabase } from '../../lib/supabase'
 import { getFunctionErrorMessage } from '../../utils/functionError'
+import { createRecoveryTotpUri } from '../../utils/recoveryTotp'
 
 export default function RecoveryFactorSettings() {
+  const { session } = useAuth()
   const [secret, setSecret] = useState('')
+  const [qrCode, setQrCode] = useState('')
+  const [qrError, setQrError] = useState('')
   const [code, setCode] = useState('')
   const [backupCodes, setBackupCodes] = useState([])
   const [busy, setBusy] = useState(false)
@@ -30,6 +35,8 @@ export default function RecoveryFactorSettings() {
   async function beginTotp() {
     setError('')
     setNotice('')
+    setQrCode('')
+    setQrError('')
     setBusy(true)
     try {
       const { data, error: invokeError } = await supabase.functions.invoke('account-recovery', {
@@ -38,9 +45,21 @@ export default function RecoveryFactorSettings() {
       if (invokeError) {
         throw new Error(await getFunctionErrorMessage(invokeError, 'Unable to create an authenticator recovery factor.'))
       }
-      setSecret(data?.secret || '')
+      if (!data?.secret) throw new Error('Authenticator setup did not return a secret.')
+      setSecret(data.secret)
       setCode('')
-      setNotice('Add the secret to your authenticator app, then enter its current 6-digit code.')
+      try {
+        const { default: qrGenerator } = await import('qrcode')
+        const image = await qrGenerator.toDataURL(
+          createRecoveryTotpUri(data.secret, session?.user?.email),
+          { margin: 2, width: 240, errorCorrectionLevel: 'M' },
+        )
+        setQrCode(image)
+        setNotice('Scan this QR with your authenticator app, then enter its current 6-digit code.')
+      } catch {
+        setQrError('Could not display the QR code. Use the manual setup key below instead.')
+        setNotice('Add the setup key to your authenticator app, then enter its current 6-digit code.')
+      }
     } catch (caughtError) {
       setError(caughtError?.message || 'Unable to create an authenticator recovery factor.')
     } finally {
@@ -60,6 +79,8 @@ export default function RecoveryFactorSettings() {
         throw new Error(await getFunctionErrorMessage(invokeError, 'The authenticator code could not be verified.'))
       }
       setSecret('')
+      setQrCode('')
+      setQrError('')
       setCode('')
       setNotice('Authenticator recovery factor verified.')
     } catch (caughtError) {
@@ -103,9 +124,26 @@ export default function RecoveryFactorSettings() {
         </button>
         {secret && (
           <form className="mt-4 space-y-3" onSubmit={verifyTotp}>
-            <p className="break-all rounded-control border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800">
-              Add this secret manually: <span className="font-mono font-bold">{secret}</span>
-            </p>
+            {qrCode && (
+              <div className="rounded-control border border-blue-200 bg-blue-50 p-4 text-center text-sm text-blue-800">
+                <p className="font-semibold">Scan with your authenticator app</p>
+                <img
+                  className="mx-auto mt-3 h-60 w-60 rounded-control bg-white p-2"
+                  src={qrCode}
+                  alt="TallyGo recovery authenticator QR code"
+                />
+                <p className="mt-2 text-xs">Keep this QR private. Anyone who scans it can generate recovery codes.</p>
+              </div>
+            )}
+            {qrError && <p className="text-sm text-amber-800" role="status">{qrError}</p>}
+            <details className="rounded-control border border-slate-200 bg-slate-50 p-3">
+              <summary className="cursor-pointer text-sm font-semibold text-slate-700">
+                Can’t scan? Enter setup key manually
+              </summary>
+              <p className="mt-2 break-all text-xs text-slate-700">
+                Setup key: <span className="font-mono font-bold">{secret}</span>
+              </p>
+            </details>
             <label className="field-label">6-digit verification code
               <input
                 className="field-input text-center"
