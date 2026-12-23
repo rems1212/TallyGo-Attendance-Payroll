@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
 import StatusModal from '../../components/ui/StatusModal'
 import { isSupabaseConfigured, supabase, supabaseConfigError } from '../../lib/supabase'
+import { prepareSuperAdminMfa } from '../../utils/superAdminMfa'
 
 export default function SuperAdminAuth() {
   const navigate = useNavigate()
@@ -48,23 +49,10 @@ export default function SuperAdminAuth() {
         return
       }
 
-      const factorsResult = await supabase.auth.mfa.listFactors()
-      if (factorsResult.error) throw factorsResult.error
-      const verifiedFactor = factorsResult.data?.totp?.find((factor) => factor.status === 'verified')
-      if (verifiedFactor) {
-        const challengeResult = await supabase.auth.mfa.challenge({ factorId: verifiedFactor.id })
-        if (challengeResult.error) throw challengeResult.error
-        setMfaFactor(verifiedFactor)
-        setMfaChallenge(challengeResult.data)
-      } else {
-        const enrollment = await supabase.auth.mfa.enroll({
-          factorType: 'totp',
-          friendlyName: 'TallyGo Super Admin',
-        })
-        if (enrollment.error) throw enrollment.error
-        setMfaSetup(enrollment.data)
-        setMfaFactor(enrollment.data)
-      }
+      const mfaState = await prepareSuperAdminMfa(supabase.auth.mfa)
+      setMfaFactor(mfaState.factor)
+      setMfaChallenge(mfaState.challenge)
+      setMfaSetup(mfaState.setup)
     } catch (caughtError) {
       setError(caughtError?.message || 'Super Admin login failed.')
     } finally {

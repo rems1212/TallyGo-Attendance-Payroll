@@ -90,3 +90,15 @@ test('password recovery never calls a browser-side password update API', () => {
   assert.match(source, /functions\.invoke\('account-recovery'/)
   assert.doesNotMatch(source, /auth\.updateUser\(\{\s*password/)
 })
+
+test('Super Admin recovery stays independent of Supabase MFA factors and accepts backup codes', () => {
+  const root = process.cwd()
+  const resetPage = fs.readFileSync(path.join(root, 'src/features/auth/PasswordReset.jsx'), 'utf8')
+  const edgeFunction = fs.readFileSync(path.join(root, 'supabase/functions/account-recovery/index.ts'), 'utf8')
+  assert.match(resetPage, /searchParams\.get\('role'\) === 'super_admin'/)
+  assert.match(resetPage, /body: \{ action: 'start', identifier: normalizeRecoveryIdentifier\(identifier\), role \}/)
+  assert.match(resetPage, /factor === 'backup'/)
+  assert.match(edgeFunction, /factor === 'backup'/)
+  assert.match(edgeFunction, /account_recovery_complete_verification/)
+  assert.doesNotMatch(edgeFunction, /auth\.mfa\./)
+})
