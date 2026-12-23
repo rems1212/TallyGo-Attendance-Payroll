@@ -474,9 +474,21 @@ export default function SuperAdminDashboard() {
                       {auditLoading ? (
                         <p className="py-5 text-sm text-slate-500">Loading activity…</p>
                       ) : auditError ? (
-                        <p className="rounded-control border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
-                          Audit log unavailable. Apply the Super Admin audit migration to enable recorded actions.
-                        </p>
+                        <div className="rounded-control border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+                          <p className="font-semibold">Audit log unavailable</p>
+                          <p className="mt-1 break-words">{auditError}</p>
+                          <p className="mt-2 text-xs">
+                            Verify the audit migration was applied to this Supabase project. If it was, reload the PostgREST schema cache, then retry.
+                          </p>
+                          <button
+                            type="button"
+                            className="mt-2 min-h-9 font-bold underline"
+                            onClick={() => refreshAudit(5)}
+                            disabled={auditLoading}
+                          >
+                            Retry audit log
+                          </button>
+                        </div>
                       ) : auditEntries.length ? (
                         <div className="space-y-3">
                           {auditEntries.slice(0, 5).map((entry) => (
@@ -606,7 +618,9 @@ export default function SuperAdminDashboard() {
                 <div className="rounded-control border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
                   <p className="font-semibold">Audit history is unavailable.</p>
                   <p className="mt-1">{auditError}</p>
-                  <p className="mt-2 text-xs">Apply migration 202612230001_super_admin_audit_log.sql, then refresh.</p>
+                  <p className="mt-2 text-xs">
+                    Verify migration 202612230001_super_admin_audit_log.sql was applied to this Supabase project. If the function exists, run <code>NOTIFY pgrst, 'reload schema';</code> in the Supabase SQL Editor, then refresh.
+                  </p>
                 </div>
               ) : auditEntries.length ? (
                 <div className="space-y-3">
