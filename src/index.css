@@ -752,6 +752,15 @@ main button.owner-sidebar-nav-button:not(:disabled):not(.cursor-default):active 
   filter: none;
 }
 
+main button.super-admin-workspace-row:not(:disabled):not(.cursor-default):hover,
+main button.super-admin-workspace-row:not(:disabled):not(.cursor-default):active {
+  transform: none;
+}
+
+main button.super-admin-workspace-row:not(:disabled):not(.cursor-default):active {
+  filter: none;
+}
+
 main button.owner-sidebar-nav-button:focus {
   outline: none;
   box-shadow: none;
