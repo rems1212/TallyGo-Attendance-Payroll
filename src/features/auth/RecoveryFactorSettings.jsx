@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
+import { getFunctionErrorMessage } from '../../utils/functionError'
 
 export default function RecoveryFactorSettings() {
   const [secret, setSecret] = useState('')
@@ -11,8 +12,14 @@ export default function RecoveryFactorSettings() {
   useEffect(() => {
     let active = true
     supabase.functions.invoke('account-recovery', { body: { action: 'sync_recovery_email' } })
-      .then(({ error: invokeError }) => {
-        if (active && invokeError) setError('Could not synchronize the recovery email. Try again before relying on email recovery.')
+      .then(async ({ error: invokeError }) => {
+        if (active && invokeError) {
+          const message = await getFunctionErrorMessage(
+            invokeError,
+            'Could not synchronize the recovery email. Try again before relying on email recovery.',
+          )
+          if (active) setError(message)
+        }
       })
       .catch(() => {
         if (active) setError('Could not synchronize the recovery email. Try again before relying on email recovery.')
@@ -28,7 +35,9 @@ export default function RecoveryFactorSettings() {
       const { data, error: invokeError } = await supabase.functions.invoke('account-recovery', {
         body: { action: 'enroll_totp' },
       })
-      if (invokeError) throw invokeError
+      if (invokeError) {
+        throw new Error(await getFunctionErrorMessage(invokeError, 'Unable to create an authenticator recovery factor.'))
+      }
       setSecret(data?.secret || '')
       setCode('')
       setNotice('Add the secret to your authenticator app, then enter its current 6-digit code.')
@@ -47,7 +56,9 @@ export default function RecoveryFactorSettings() {
       const { error: invokeError } = await supabase.functions.invoke('account-recovery', {
         body: { action: 'verify_totp_enrollment', code },
       })
-      if (invokeError) throw invokeError
+      if (invokeError) {
+        throw new Error(await getFunctionErrorMessage(invokeError, 'The authenticator code could not be verified.'))
+      }
       setSecret('')
       setCode('')
       setNotice('Authenticator recovery factor verified.')
@@ -66,7 +77,9 @@ export default function RecoveryFactorSettings() {
       const { data, error: invokeError } = await supabase.functions.invoke('account-recovery', {
         body: { action: 'generate_backup_codes' },
       })
-      if (invokeError) throw invokeError
+      if (invokeError) {
+        throw new Error(await getFunctionErrorMessage(invokeError, 'Unable to generate backup recovery codes.'))
+      }
       setBackupCodes(Array.isArray(data?.codes) ? data.codes : [])
       setNotice('Save these codes somewhere secure. Each code can be used once; generating a new set invalidates the old set.')
     } catch (caughtError) {
