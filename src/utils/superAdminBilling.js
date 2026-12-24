@@ -3,7 +3,7 @@ const billingAuditGroups = {
   lifecycle: (action) => action.startsWith('trial_')
     || action.startsWith('workspace_')
     || action.startsWith('permanent_delete_'),
-  configuration: (action) => action === 'billing_offer_config_updated',
+  configuration: (action) => action.startsWith('billing_'),
 }
 
 export function getBillingSetupStatus(config) {

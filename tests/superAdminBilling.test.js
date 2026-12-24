@@ -37,7 +37,7 @@ test('billing audit search and event filters restrict the loaded records', () =>
   const entries = [
     { action: 'payment_approved', organization_name: 'North Tailors', actor_user_id: 'admin-a', metadata: { billing_term_months: 6 } },
     { action: 'workspace_suspended', organization_name: 'City Foods', actor_user_id: 'admin-b', metadata: { reason: 'policy review' } },
-    { action: 'billing_offer_config_updated', organization_name: null, actor_user_id: 'admin-a', metadata: {} },
+    { action: 'billing_fields_backfilled', organization_name: null, actor_user_id: 'admin-a', metadata: {} },
   ]
 
   assert.deepEqual(filterBillingAuditEntries(entries, 'north', 'payments'), [entries[0]])
