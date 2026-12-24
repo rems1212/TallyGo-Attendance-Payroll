@@ -8,6 +8,7 @@ import {
 } from '../src/utils/billing.js'
 
 const migrationUrl = new URL('../supabase/migrations/202612230002_assisted_billing_lifecycle.sql', import.meta.url)
+const selectablePlansMigrationUrl = new URL('../supabase/migrations/202612240001_selectable_billing_plans.sql', import.meta.url)
 
 test('the 10-day trial is allowed through its exact end timestamp, then expires', () => {
   const end = new Date('2026-12-11T00:00:00.000Z')
@@ -90,4 +91,12 @@ test('billing migration enforces AAL2 lifecycle RPCs, restrictive access policie
   const approvalEnd = sql.indexOf('create or replace function public.extend_shop_trial', approvalStart)
   const approvalFunction = sql.slice(approvalStart, approvalEnd)
   assert.match(approvalFunction, /from public\.billing_offer_config[\s\S]*?for update/i)
+})
+
+test('selectable billing migration validates plans and updates the approved workspace plan', async () => {
+  const sql = await readFile(selectablePlansMigrationUrl, 'utf8')
+  assert.match(sql, /p_plan_tier not in \('shop', 'showroom', 'factory'\)/i)
+  assert.match(sql, /plan_tier,\s*\n\s*v_quote,\s*v_mrp/i)
+  assert.match(sql, /account_type = payment\.plan_tier/i)
+  assert.match(sql, /review_billing_payment/i)
 })

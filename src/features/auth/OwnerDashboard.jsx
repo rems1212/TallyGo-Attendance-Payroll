@@ -40,6 +40,7 @@ const tabs = [
   ['holidays', 'Holidays', 'calendar'],
   ['payroll', 'Payroll', 'download'],
   ['profile', 'Owner profile', 'profile'],
+  ['subscription', 'Subscription', 'wallet'],
 ]
 
 async function fetchAllRows(queryFactory) {
@@ -140,6 +141,7 @@ export default function OwnerDashboard() {
   const [moreOpen, setMoreOpen] = useState(false)
   const [moreMounted, setMoreMounted] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [subscriptionModalRequest, setSubscriptionModalRequest] = useState(0)
   useEffect(() => {
     if (!moreMounted || moreOpen) return undefined
 
@@ -1396,6 +1398,7 @@ export default function OwnerDashboard() {
         onRefresh={() => refreshBilling()}
         onLogout={logout}
         blocking
+        modalRequest={subscriptionModalRequest}
       />
     )
   }
@@ -1438,7 +1441,11 @@ export default function OwnerDashboard() {
                   <button
                     type="button"
                     key={id}
-                    onClick={() => { setTab(id); setMoreOpen(false) }}
+                    onClick={() => {
+                      setTab(id)
+                      setMoreOpen(false)
+                      if (id === 'subscription') setSubscriptionModalRequest((request) => request + 1)
+                    }}
                     title={sidebarCollapsed ? label : undefined}
                     aria-current={tab === id ? 'page' : undefined}
                     style={{ '--item-index': index }}
@@ -1482,6 +1489,7 @@ export default function OwnerDashboard() {
             shopId={ownerShop.id}
             onRefresh={() => refreshBilling()}
             onLogout={logout}
+            modalRequest={subscriptionModalRequest}
           />
         <>
             <div className="mb-5 flex flex-wrap items-end gap-4">
