@@ -369,11 +369,11 @@ export default function SuperAdminBilling() {
         </div>
       )}
 
-      <nav className="sticky top-16 z-20 -mx-3 flex gap-2 overflow-x-auto bg-canvas/95 px-3 py-2 backdrop-blur sm:-mx-6 sm:px-6 xl:-mx-8 xl:px-8" aria-label="Billing sections">
+      <nav className="sticky top-16 z-20 -mx-3 grid grid-cols-2 gap-2 bg-canvas/95 px-3 py-2 backdrop-blur sm:-mx-6 sm:flex sm:flex-wrap sm:px-6 xl:-mx-8 xl:px-8" aria-label="Billing sections">
         {billingSections.map((section) => (
           <button
             type="button"
-            className="min-h-10 shrink-0 rounded-full border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className="min-h-10 whitespace-nowrap rounded-full border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 sm:w-auto"
             key={section.id}
             onClick={() => document.getElementById(section.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
           >
