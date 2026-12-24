@@ -8,6 +8,8 @@ import {
   calculatePerMinuteRate,
   calculateWorkedMinutes,
   formatDuration,
+  getShiftDurationHours,
+  hasShiftHoursMismatch,
 } from '../src/utils/payroll.js'
 
 test('overtime includes the full grace-period minutes after the threshold is exceeded', () => {
@@ -35,6 +37,16 @@ test('duration formatting keeps remaining minutes below an hour', () => {
   assert.equal(formatDuration(430), '7h 10m')
   assert.equal(formatDuration(40), '0h 40m')
   assert.equal(formatDuration(-5), '0h 0m')
+})
+
+test('shift duration handles overnight schedules and flags payroll-hour mismatches', () => {
+  assert.equal(getShiftDurationHours('09:00', '17:00'), 8)
+  assert.equal(getShiftDurationHours('22:00', '06:00'), 8)
+  assert.equal(getShiftDurationHours('10:00', '07:00'), 21)
+  assert.equal(getShiftDurationHours('invalid', '07:00'), null)
+  assert.equal(hasShiftHoursMismatch('10:00', '07:00', 8), true)
+  assert.equal(hasShiftHoursMismatch('09:00', '17:00', 8), false)
+  assert.equal(hasShiftHoursMismatch('09:00', '17:00', ''), false)
 })
 
 test('worked duration floors partial minutes and rejects reversed timestamps', () => {

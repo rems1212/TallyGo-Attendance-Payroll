@@ -86,6 +86,15 @@ export function getBillingPlanQuote(offers, cohortType, planTier, termMonths) {
   return price || null
 }
 
+export function getInitialBillingPlanTier(currentPlanTier, preferredPlanTier, offers) {
+  const tiers = new Set((Array.isArray(offers) ? offers : []).map((plan) => plan.account_type))
+  const isAvailable = (tier) => Boolean(tier) && (tiers.size === 0 || tiers.has(tier))
+
+  if (isAvailable(preferredPlanTier)) return preferredPlanTier
+  if (isAvailable(currentPlanTier)) return currentPlanTier
+  return offers?.[0]?.account_type || 'shop'
+}
+
 export function getBillingPresentation(state, paidAmount) {
   if (state?.effective_status === 'active') {
     const activeUntil = state.current_period_end

@@ -21,6 +21,31 @@ export function formatDuration(totalMinutes) {
   return `${hours}h ${remainder}m`
 }
 
+export function getShiftDurationHours(shiftStart, shiftEnd) {
+  const toMinutes = (value) => {
+    const match = String(value || '').slice(0, 5).match(/^(\d{2}):(\d{2})$/)
+    if (!match) return null
+    const hours = Number(match[1])
+    const minutes = Number(match[2])
+    return hours <= 23 && minutes <= 59 ? hours * 60 + minutes : null
+  }
+  const start = toMinutes(shiftStart)
+  const end = toMinutes(shiftEnd)
+  if (start === null || end === null) return null
+
+  const spanMinutes = end > start ? end - start : end + 1440 - start
+  return spanMinutes / 60
+}
+
+export function hasShiftHoursMismatch(shiftStart, shiftEnd, shiftHours) {
+  const spanHours = getShiftDurationHours(shiftStart, shiftEnd)
+  const configuredHours = Number(shiftHours)
+  return spanHours !== null &&
+    Number.isFinite(configuredHours) &&
+    configuredHours > 0 &&
+    Math.abs(spanHours - configuredHours) > 0.25
+}
+
 export function calculateWorkedMinutes(checkInTime, checkOutTime) {
   if (!checkInTime || !checkOutTime) return 0
   const start = new Date(checkInTime).getTime()

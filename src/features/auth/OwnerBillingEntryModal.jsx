@@ -197,24 +197,36 @@ export default function OwnerBillingEntryModal({
         <div className="grid gap-3 p-4 sm:grid-cols-3 sm:p-6">
           {plans.map((plan) => {
             const quote = getBillingPlanQuote(plans, cohort, plan.account_type, 1)
+            const isCurrentPlan = plan.account_type === state.account_type
             return (
               <button
                 type="button"
                 key={plan.account_type}
-                className="flex min-w-0 min-h-48 flex-col rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-cobalt hover:bg-blue-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt sm:p-5"
+                className={`group flex min-w-0 min-h-48 flex-col rounded-2xl border p-4 text-left transition hover:border-cobalt hover:bg-blue-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt sm:p-5 ${
+                  isCurrentPlan ? 'border-cobalt bg-blue-50/40' : 'border-slate-200 bg-white'
+                }`}
                 onClick={() => onChoosePlan?.(plan.account_type)}
               >
                 <span className="flex w-full items-start justify-between gap-2">
                   <span className="min-w-0">
+                    <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold text-amber-900">
+                      {cohort === 'founding' ? 'Founding offer' : 'Standard rate'}
+                    </span>
                     <span className="block font-heading text-lg font-bold capitalize text-obsidian">{plan.account_type}</span>
                     <span className="mt-1 block text-xs text-slate-500">{plan.worker_band} workers</span>
                   </span>
-                  <Icon name="next" size={18} className="shrink-0 text-cobalt" />
+                  {isCurrentPlan
+                    ? <span className="shrink-0 rounded-full bg-cobalt px-2.5 py-1 text-[10px] font-bold uppercase text-white">Your plan</span>
+                    : <Icon name="next" size={18} className="shrink-0 text-cobalt" />}
                 </span>
-                <span className="mt-auto pt-5">
+                <span className="mt-auto pt-4">
                   {quote?.discount_amount > 0 && <span className="block text-sm text-slate-400 line-through">{formatCurrency(quote.base_amount)}</span>}
                   <span className="block font-heading text-2xl font-bold tabular-nums text-obsidian">{quote ? formatCurrency(quote.quoted_amount) : '—'}</span>
                   <span className="mt-1 block text-xs text-slate-500">1 month · {cohort === 'founding' ? 'Founding offer' : 'Standard rate'}</span>
+                </span>
+                <span className="mt-4 inline-flex min-h-9 w-full items-center justify-between gap-2 rounded-control bg-obsidian px-3 text-xs font-bold text-white transition-colors group-hover:bg-cobalt">
+                  Submit payment proof
+                  <Icon name="next" size={16} className="shrink-0" />
                 </span>
               </button>
             )

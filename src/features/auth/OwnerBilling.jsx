@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getIndiaDate } from '../../utils/date'
-import { getBillingPlanQuote, getBillingPresentation } from '../../utils/billing'
+import { getBillingPlanQuote, getBillingPresentation, getInitialBillingPlanTier } from '../../utils/billing'
 import SelectField from '../../components/ui/SelectField'
 import { supabase } from '../../lib/supabase'
 
@@ -154,6 +154,7 @@ export default function OwnerBilling({
   shopId,
   onRefresh,
   onLogout,
+  showLogout = false,
   mode = 'strip',
   onOpenSubscription,
   preferredPlanTier,
@@ -163,7 +164,9 @@ export default function OwnerBilling({
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState('')
   const [billingTerm, setBillingTerm] = useState(1)
-  const [selectedPlanTier, setSelectedPlanTier] = useState(preferredPlanTier || state.account_type || 'shop')
+  const [selectedPlanTier, setSelectedPlanTier] = useState(
+    () => getInitialBillingPlanTier(state.account_type, preferredPlanTier, state.offers),
+  )
   const [paymentFormOpen, setPaymentFormOpen] = useState(() => openPaymentFormRequest > 0)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
@@ -268,7 +271,7 @@ export default function OwnerBilling({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <StatusPill state={state} paidAmount={latestApproved?.quoted_amount} />
-            {onLogout && <button type="button" className="btn-secondary min-h-10 px-4" onClick={onLogout}>Logout</button>}
+            {showLogout && onLogout && <button type="button" className="btn-secondary min-h-10 px-4" onClick={onLogout}>Logout</button>}
           </div>
         </div>
         {(state.effective_status === 'suspended' || state.effective_status === 'pending_delete') ? (

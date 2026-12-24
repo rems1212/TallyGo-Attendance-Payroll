@@ -7,12 +7,14 @@ import {
   getApprovedPeriodEnd,
   getBillingAccess,
   getFoundingSlotsRemaining,
+  getInitialBillingPlanTier,
 } from '../src/utils/billing.js'
 
 const migrationUrl = new URL('../supabase/migrations/202612230002_assisted_billing_lifecycle.sql', import.meta.url)
 const selectablePlansMigrationUrl = new URL('../supabase/migrations/202612240001_selectable_billing_plans.sql', import.meta.url)
 const billingTermsMigrationUrl = new URL('../supabase/migrations/202612240002_billing_terms_and_server_pricing.sql', import.meta.url)
 const ownerBillingUrl = new URL('../src/features/auth/OwnerBilling.jsx', import.meta.url)
+const ownerDashboardUrl = new URL('../src/features/auth/OwnerDashboard.jsx', import.meta.url)
 
 test('the 10-day trial is allowed through its exact end timestamp, then expires', () => {
   const end = new Date('2026-12-11T00:00:00.000Z')
@@ -129,6 +131,21 @@ test('server price lookup returns exact founding and standard term totals withou
   assert.equal(getBillingPlanQuote(catalog, 'founding', 'factory', 6), null)
 })
 
+test('subscription plan defaults to the current tier and honors an explicit valid choice', async () => {
+  const offers = [{ account_type: 'shop' }, { account_type: 'showroom' }, { account_type: 'factory' }]
+  const [ownerBilling, ownerDashboard] = await Promise.all([
+    readFile(ownerBillingUrl, 'utf8'),
+    readFile(ownerDashboardUrl, 'utf8'),
+  ])
+
+  assert.equal(getInitialBillingPlanTier('showroom', null, offers), 'showroom')
+  assert.equal(getInitialBillingPlanTier('showroom', 'factory', offers), 'factory')
+  assert.equal(getInitialBillingPlanTier('showroom', 'legacy', offers), 'showroom')
+  assert.match(ownerBilling, /getInitialBillingPlanTier\(state\.account_type, preferredPlanTier, state\.offers\)/)
+  assert.match(ownerDashboard, /const \[preferredPlanTier, setPreferredPlanTier\] = useState\(null\)/)
+  assert.match(ownerDashboard, /setPreferredPlanTier\(planTier\)/)
+})
+
 test('all 18 cohort and plan prices match the requested fixed server schedule', async () => {
   const sql = await readFile(billingTermsMigrationUrl, 'utf8')
   const rows = [...sql.matchAll(/\('(founding|standard)', '(shop|showroom|factory)', (1|6|12), (\d+), (\d+), (\d+)\)/g)]
@@ -165,6 +182,17 @@ test('billing period selector uses the shared select and updates from server quo
   for (const option of ['1 Month', '6 Months', '12 Months']) assert.ok(ownerBilling.includes(option))
   assert.deepEqual([1, 6, 12].map((term) => getBillingPlanQuote([plan], 'founding', 'shop', term)?.quoted_amount), [499, 2745, 5489])
   assert.deepEqual([1, 6, 12].map((term) => getBillingPlanQuote([plan], 'standard', 'shop', term)?.quoted_amount), [699, 3775, 7130])
+})
+
+test('the regular inline subscription keeps logout in the dashboard header only', async () => {
+  const [ownerBilling, ownerDashboard] = await Promise.all([
+    readFile(ownerBillingUrl, 'utf8'),
+    readFile(ownerDashboardUrl, 'utf8'),
+  ])
+  assert.match(ownerBilling, /showLogout && onLogout/)
+  assert.match(ownerDashboard, /onLogout=\{logout\}\s+showLogout/)
+  const subscriptionSection = ownerDashboard.slice(ownerDashboard.indexOf("{tab === 'subscription' &&"))
+  assert.doesNotMatch(subscriptionSection, /onLogout=\{logout\}/)
 })
 
 test('server locks founding claims at ten and validates approval quotes before activation', async () => {

@@ -22,8 +22,10 @@ import {
   calculatePerMinuteRate,
   calculateWorkerSalaryLedger,
   formatDuration,
+  getShiftDurationHours,
+  hasShiftHoursMismatch,
 } from '../../utils/payroll'
-import { getIndiaDate } from '../../utils/date'
+import { formatAttendanceTime, getIndiaDate } from '../../utils/date'
 import { matchesAmountRange, paginateItems } from '../../utils/listFilters'
 import {
   getExpiryReminderDismissalKey,
@@ -92,12 +94,6 @@ function indiaDateTimeToIso(value) {
   const date = new Date(`${value}:00+05:30`)
   if (!Number.isFinite(date.getTime())) throw new Error('Enter a valid attendance time.')
   return date.toISOString()
-}
-
-function formatTime(value) {
-  return value
-    ? new Date(value).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })
-    : '—'
 }
 
 function isMobileDevice() {
@@ -197,7 +193,7 @@ export default function OwnerDashboard() {
   const [dashboardPopupPage, setDashboardPopupPage] = useState(1)
   const [entryPopupOverride, setEntryPopupOverride] = useState(undefined)
   const [entryPopupOverrideDismissedOn, setEntryPopupOverrideDismissedOn] = useState(null)
-  const [preferredPlanTier, setPreferredPlanTier] = useState(ownerShop?.account_type || 'shop')
+  const [preferredPlanTier, setPreferredPlanTier] = useState(null)
   const [openPaymentFormRequest, setOpenPaymentFormRequest] = useState(0)
   const [dismissedExpiredPopupKey, setDismissedExpiredPopupKey] = useState(null)
   const [confirmRequest, setConfirmRequest] = useState(null)
@@ -1353,7 +1349,7 @@ export default function OwnerDashboard() {
     }))
     if (dashboardPopup === 'present') return todayAttendanceData.filter((item) => item.status === 'present').map((item) => {
       const worker = workers.find((entry) => entry.id === item.worker_id)
-      return { id: item.id, primary: worker?.name || 'Worker', secondary: `${item.att_date} · In ${formatTime(item.check_in_time)}`, value: item.check_out_time ? `Out ${formatTime(item.check_out_time)}` : 'Present' }
+      return { id: item.id, primary: worker?.name || 'Worker', secondary: `${item.att_date} · In ${formatAttendanceTime(item.check_in_time, item.att_date)}`, value: item.check_out_time ? `Out ${formatAttendanceTime(item.check_out_time, item.att_date)}` : 'Present' }
     })
     if (dashboardPopup === 'absent') {
       const presentIds = new Set(todayAttendanceData.filter((item) => item.status === 'present').map((item) => item.worker_id))
@@ -1364,7 +1360,7 @@ export default function OwnerDashboard() {
     if (dashboardPopup === 'late') return todayAttendanceData.filter((item) => calculateLateMinutes(item.check_in_time, item.att_date, shop.shift_start, Number(shop.late_allowance_minutes ?? 30)) > 0).map((item) => {
       const worker = workers.find((entry) => entry.id === item.worker_id)
       const minutes = calculateLateMinutes(item.check_in_time, item.att_date, shop.shift_start, Number(shop.late_allowance_minutes ?? 30))
-      return { id: item.id, primary: worker?.name || 'Worker', secondary: `In ${formatTime(item.check_in_time)} · ${item.att_date}`, value: formatDuration(minutes) }
+      return { id: item.id, primary: worker?.name || 'Worker', secondary: `In ${formatAttendanceTime(item.check_in_time, item.att_date)} · ${item.att_date}`, value: formatDuration(minutes) }
     })
     if (dashboardPopup === 'missed') return todayAttendanceData.filter((item) => item.auto_clock_out).map((item) => {
       const worker = workers.find((entry) => entry.id === item.worker_id)
@@ -1459,6 +1455,9 @@ export default function OwnerDashboard() {
       onChoosePlan={choosePopupPlan}
     />
   )
+  const scheduledShiftHours = getShiftDurationHours(shop.shift_start, shop.shift_end)
+  const payrollShiftHours = Number(shop.shift_hours)
+  const shiftHoursNeedReview = hasShiftHoursMismatch(shop.shift_start, shop.shift_end, shop.shift_hours)
 
   if (billingLoading) {
     return <LoadingScreen title="Checking your subscription" description="Verifying workspace access and billing status." />
@@ -1488,6 +1487,7 @@ export default function OwnerDashboard() {
           shopId={ownerShop.id}
           onRefresh={() => refreshBilling()}
           onLogout={logout}
+          showLogout
           mode="page"
           preferredPlanTier={preferredPlanTier}
           openPaymentFormRequest={openPaymentFormRequest}
@@ -1631,7 +1631,7 @@ export default function OwnerDashboard() {
                     {paginateItems(attendance.filter((record) => record.att_date.slice(0, 7) === selectedMonth), dashboardRecentPage, listPageSize).length ? paginateItems(attendance.filter((record) => record.att_date.slice(0, 7) === selectedMonth), dashboardRecentPage, listPageSize).map((record) => {
                       const worker = workers.find((item) => item.id === record.worker_id)
                       return <div key={record.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-                        <div className="min-w-0"><p className="break-words font-semibold text-obsidian">{worker?.name || 'Worker'}</p><p className="break-words text-xs text-slate-500">{record.att_date} · In {formatTime(record.check_in_time)}{record.check_out_time ? ` · Out ${formatTime(record.check_out_time)}` : ''}</p></div>
+                        <div className="min-w-0"><p className="break-words font-semibold text-obsidian">{worker?.name || 'Worker'}</p><p className="break-words text-xs text-slate-500">{record.att_date} · In {formatAttendanceTime(record.check_in_time, record.att_date)}{record.check_out_time ? ` · Out ${formatAttendanceTime(record.check_out_time, record.att_date)}` : ''}</p></div>
                         <span className="flex flex-col items-end gap-1"><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold capitalize text-emerald-700">{record.status}</span>{record.auto_clock_out && <AutoClockOutBadge />}</span>
                       </div>
                     }) : <p className="py-4 text-sm text-slate-500">No attendance for this month yet.</p>}
@@ -1666,6 +1666,11 @@ export default function OwnerDashboard() {
                 <label className="field-label">Shift Hours
                   <input className="field-input" type="number" min="1" max="24" step="0.25" value={shop.shift_hours ?? 8} onChange={(event) => setShop({ ...shop, shift_hours: event.target.value })} required />
                 </label>
+                {shiftHoursNeedReview && (
+                  <p className="rounded-control border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 sm:col-span-2" role="status">
+                    Shift times span {new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(scheduledShiftHours)} hours, while payroll uses {payrollShiftHours} shift hours. Automatic clock-out follows the shift end plus grace; verify these settings before saving.
+                  </p>
+                )}
                 <label className="field-label">Late-coming allowance (minutes)
                   <input className="field-input" type="number" min="0" max="240" value={shop.late_allowance_minutes ?? 30} onChange={(event) => setShop({ ...shop, late_allowance_minutes: event.target.value })} required />
                 </label>
@@ -1889,7 +1894,7 @@ export default function OwnerDashboard() {
                           {item.selfie_path && selfieUrls[item.selfie_path] ? <img src={selfieUrls[item.selfie_path]} alt={`${worker?.name || 'Worker'} clock-in`} title="Clock-in photo" className="h-14 w-14 rounded-control object-cover" /> : <span className="grid h-14 w-14 place-items-center rounded-control bg-slate-100 text-xs text-slate-500">No photo</span>}
                           {item.selfie_out_path && selfieUrls[item.selfie_out_path] && <img src={selfieUrls[item.selfie_out_path]} alt={`${worker?.name || 'Worker'} clock-out`} title="Clock-out photo" className="h-14 w-14 rounded-control object-cover" />}
                         </div>
-                        <div className="min-w-0 flex-1"><div className="flex justify-between gap-2"><p className="truncate font-bold text-obsidian">{worker?.name || 'Worker'}</p><span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold capitalize text-emerald-700">{item.status}</span></div><p className="mt-1 text-xs text-slate-500">{item.att_date} · In {formatTime(item.check_in_time)} · Out {formatTime(item.check_out_time)}</p>{item.auto_clock_out && <AutoClockOutBadge />}<p className="mt-1 text-xs text-slate-600">Worked {formatDuration(item.worked_minutes ?? calculateWorkedMinutes(item.check_in_time, item.check_out_time))} · Late {formatDuration(lateMinutes)} · OT {formatDuration(item.auto_clock_out ? 0 : item.overtime_minutes)} ({formatMoney(item.auto_clock_out ? 0 : item.overtime_amt)})</p>{item.early_leave_minutes > 0 && <p className="mt-1 text-xs text-amber-700">Early leave {formatDuration(item.early_leave_minutes)} · Earned {formatMoney(item.earned_amount)}</p>}<p className="mt-1 text-xs font-bold text-obsidian">Net amount {formatMoney(dailyNet)} · Pieces {item.pieces_done || 0}</p></div>
+                        <div className="min-w-0 flex-1"><div className="flex justify-between gap-2"><p className="truncate font-bold text-obsidian">{worker?.name || 'Worker'}</p><span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold capitalize text-emerald-700">{item.status}</span></div><p className="mt-1 text-xs text-slate-500">{item.att_date} · In {formatAttendanceTime(item.check_in_time, item.att_date)} · Out {formatAttendanceTime(item.check_out_time, item.att_date)}</p>{item.auto_clock_out && <AutoClockOutBadge />}<p className="mt-1 text-xs text-slate-600">Worked {formatDuration(item.worked_minutes ?? calculateWorkedMinutes(item.check_in_time, item.check_out_time))} · Late {formatDuration(lateMinutes)} · OT {formatDuration(item.auto_clock_out ? 0 : item.overtime_minutes)} ({formatMoney(item.auto_clock_out ? 0 : item.overtime_amt)})</p>{item.early_leave_minutes > 0 && <p className="mt-1 text-xs text-amber-700">Early leave {formatDuration(item.early_leave_minutes)} · Earned {formatMoney(item.earned_amount)}</p>}<p className="mt-1 text-xs font-bold text-obsidian">Net amount {formatMoney(dailyNet)} · Pieces {item.pieces_done || 0}</p></div>
                       </div>
                       <div className="mt-3 flex justify-end gap-1"><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-slate-600 hover:bg-slate-100" onClick={() => editAttendance(item)} aria-label="Edit attendance" title="Edit"><Icon name="edit" size={17} /></button><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-red-600 hover:bg-red-50" onClick={() => deleteAttendance(item)} aria-label="Delete attendance" title="Delete"><Icon name="trash" size={17} /></button></div>
                     </article>
@@ -1908,7 +1913,7 @@ export default function OwnerDashboard() {
                         return <tr className="border-t border-slate-100" key={item.id}>
                           <td className="p-3"><div className="flex gap-1">{item.selfie_path && selfieUrls[item.selfie_path] && <img src={selfieUrls[item.selfie_path]} alt={`${worker?.name || 'Worker'} clock-in`} title="Clock-in photo" className="h-10 w-10 rounded-control object-cover" />}{item.selfie_out_path && selfieUrls[item.selfie_out_path] && <img src={selfieUrls[item.selfie_out_path]} alt={`${worker?.name || 'Worker'} clock-out`} title="Clock-out photo" className="h-10 w-10 rounded-control object-cover" />}{!item.selfie_path && <span className="text-xs text-slate-400">—</span>}</div></td>
                           <td className="p-4"><p className="font-semibold">{worker?.name || 'Worker'}</p><p className="text-xs text-slate-500">{item.att_date}</p></td>
-                          <td className="p-4 tabular-nums">{formatTime(item.check_in_time)} / {formatTime(item.check_out_time)}</td>
+                          <td className="p-4 tabular-nums">{formatAttendanceTime(item.check_in_time, item.att_date)} / {formatAttendanceTime(item.check_out_time, item.att_date)}</td>
                           <td className="p-4 capitalize">{item.status}{item.auto_clock_out && <AutoClockOutBadge />}<p className="text-xs text-slate-500">{formatMoney(dailyNet)} net</p><p className="text-xs text-slate-500">Worked {formatDuration(item.worked_minutes ?? calculateWorkedMinutes(item.check_in_time, item.check_out_time))}</p>{item.early_leave_minutes > 0 && <p className="text-xs text-amber-700">Early {formatDuration(item.early_leave_minutes)} · {formatMoney(item.earned_amount)}</p>}</td><td className="p-4">{formatDuration(lateMinutes)}</td><td className="p-4">{formatDuration(item.auto_clock_out ? 0 : item.overtime_minutes)} · {formatMoney(item.auto_clock_out ? 0 : item.overtime_amt)}</td>
                           <td className="p-4"><div className="flex gap-1"><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-slate-600 hover:bg-slate-100" onClick={() => editAttendance(item)} aria-label="Edit attendance" title="Edit"><Icon name="edit" size={17} /></button><button type="button" className="grid h-8 w-8 place-items-center rounded-control text-red-600 hover:bg-red-50" onClick={() => deleteAttendance(item)} aria-label="Delete attendance" title="Delete"><Icon name="trash" size={17} /></button></div></td>
                         </tr>
@@ -2164,7 +2169,6 @@ export default function OwnerDashboard() {
                 state={billingState}
                 shopId={ownerShop.id}
                 onRefresh={() => refreshBilling()}
-                onLogout={logout}
                 mode="page"
                 preferredPlanTier={preferredPlanTier}
                 openPaymentFormRequest={openPaymentFormRequest}

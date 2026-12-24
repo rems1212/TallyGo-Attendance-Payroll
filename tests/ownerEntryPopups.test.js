@@ -123,5 +123,8 @@ test('entry modals keep responsive scrollable sizing and accessible dialog seman
   assert.match(modal, /sm:grid-cols-3/)
   assert.match(modal, /aria-modal="true"/)
   assert.match(modal, /event\.key === 'Escape'/)
+  assert.match(modal, /Submit payment proof/)
+  assert.match(modal, /mt-4 inline-flex min-h-9/)
+  assert.match(modal, /Your plan/)
   assert.match(dashboard, /return scheduleOwnerEntryPlanPopup/)
 })
