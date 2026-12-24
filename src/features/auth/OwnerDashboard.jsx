@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Icon from '../../components/ui/Icon'
 import LoadingScreen from '../../components/ui/LoadingScreen'
@@ -8,6 +8,7 @@ import SelectField from '../../components/ui/SelectField'
 import StatusModal from '../../components/ui/StatusModal'
 import RecoveryFactorSettings from './RecoveryFactorSettings'
 import ConfirmModal from '../../components/ui/ConfirmModal'
+import OwnerBilling from './OwnerBilling'
 import { DatePicker, DateTimePicker, MonthPicker, TimePicker } from '../../components/ui/ProfessionalCalendar'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
@@ -127,6 +128,9 @@ export default function OwnerDashboard() {
     return tabs.some(([id]) => id === savedTab) ? savedTab : 'dashboard'
   })
   const [shop, setShop] = useState(ownerShop || {})
+  const [billingState, setBillingState] = useState(null)
+  const [billingLoading, setBillingLoading] = useState(true)
+  const [billingError, setBillingError] = useState('')
   const [selectedMonth, setSelectedMonth] = useState(currentMonth)
   const [attendanceDateFilter, setAttendanceDateFilter] = useState(today)
   const [attendanceTypeFilter, setAttendanceTypeFilter] = useState('all')
@@ -196,6 +200,27 @@ export default function OwnerDashboard() {
     name: session?.user?.user_metadata?.full_name || '',
     email: session?.user?.email || '',
   })
+
+  const refreshBilling = useCallback(async (showLoading = false) => {
+    if (!ownerShop?.id) return null
+    if (showLoading) setBillingLoading(true)
+    try {
+      const { data, error: billingLoadError } = await supabase.rpc('get_shop_billing_state', {
+        p_shop_id: ownerShop.id,
+      })
+      if (billingLoadError) throw billingLoadError
+      if (!data || typeof data !== 'object') throw new Error('Billing status returned an unexpected response.')
+      setBillingState(data)
+      setBillingError('')
+      return data
+    } catch (caughtError) {
+      setBillingState(null)
+      setBillingError(caughtError?.message || 'Unable to verify workspace billing status.')
+      throw caughtError
+    } finally {
+      if (showLoading) setBillingLoading(false)
+    }
+  }, [ownerShop])
 
   useEffect(() => {
     if (tabStorageKey) localStorage.setItem(tabStorageKey, tab)
@@ -267,6 +292,11 @@ export default function OwnerDashboard() {
         setError('')
       }
       try {
+        const access = await refreshBilling(showLoading)
+        if (!access?.operational_allowed) {
+          if (showLoading) setLoading(false)
+          return
+        }
         const [year, month] = selectedMonth.split('-').map(Number)
         const monthStart = `${selectedMonth}-01`
         const monthEnd = `${selectedMonth}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`
@@ -342,11 +372,14 @@ export default function OwnerDashboard() {
     }
     void load()
     const refreshInterval = window.setInterval(() => { void load(false) }, 60000)
+    const refreshOnFocus = () => { void load(false) }
+    window.addEventListener('focus', refreshOnFocus)
     return () => {
       active = false
       window.clearInterval(refreshInterval)
+      window.removeEventListener('focus', refreshOnFocus)
     }
-  }, [ownerShop?.id, selectedMonth])
+  }, [ownerShop?.id, selectedMonth, refreshBilling])
 
   useEffect(() => {
     let active = true
@@ -1336,6 +1369,37 @@ export default function OwnerDashboard() {
     payouts: `Salary payouts · ${monthLabel}`,
   }
 
+  if (billingLoading) {
+    return <LoadingScreen title="Checking your subscription" description="Verifying workspace access and billing status." />
+  }
+
+  if (billingError || !billingState) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-canvas p-4">
+        <section className="w-full max-w-lg rounded-card border border-amber-200 bg-white p-5 shadow-card sm:p-7">
+          <h1 className="font-heading text-xl font-bold text-obsidian">Unable to verify subscription</h1>
+          <p className="mt-2 text-sm text-slate-600">{billingError || 'Billing status is unavailable; workspace operations are paused for safety.'}</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" className="btn-secondary min-h-10 px-4" onClick={() => { void refreshBilling(true).catch(() => {}) }}>Retry</button>
+            <button type="button" className="btn-secondary min-h-10 px-4" onClick={logout}>Logout</button>
+          </div>
+        </section>
+      </main>
+    )
+  }
+
+  if (billingState.blocked || billingState.billing_only) {
+    return (
+      <OwnerBilling
+        state={billingState}
+        shopId={ownerShop.id}
+        onRefresh={() => refreshBilling()}
+        onLogout={logout}
+        blocking
+      />
+    )
+  }
+
   if (loading) {
     return <LoadingScreen title="Preparing your workspace" description="Loading your attendance, payroll and team data." />
   }
@@ -1413,6 +1477,12 @@ export default function OwnerDashboard() {
               <span className="hidden sm:inline">Logout</span>
             </button>
           </header>
+          <OwnerBilling
+            state={billingState}
+            shopId={ownerShop.id}
+            onRefresh={() => refreshBilling()}
+            onLogout={logout}
+          />
         <>
             <div className="mb-5 flex flex-wrap items-end gap-4">
               <div className="min-h-[48px]">

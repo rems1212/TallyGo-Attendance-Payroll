@@ -34,7 +34,8 @@ export function getWorkspaceMetricRows(shops, metric, now = new Date()) {
 export function filterWorkspaces(shops, query, status) {
   const normalizedQuery = query.trim().toLocaleLowerCase()
   return shops.filter((shop) => {
-    if (status !== 'all' && shop.plan_status !== status) return false
+    const workspaceStatus = status === 'pending_verification' ? shop.billing_status : shop.plan_status
+    if (status !== 'all' && workspaceStatus !== status) return false
     if (!normalizedQuery) return true
 
     return [

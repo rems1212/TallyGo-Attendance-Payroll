@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth/useAuth'
 import CodexLogo from '../../components/brand/CodexLogo'
-import ConfirmModal from '../../components/ui/ConfirmModal'
 import Icon from '../../components/ui/Icon'
 import ListPagination from '../../components/ui/ListPagination'
 import RecoveryFactorSettings from './RecoveryFactorSettings'
+import SuperAdminBilling from './SuperAdminBilling'
 import StatusModal from '../../components/ui/StatusModal'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import { paginateItems } from '../../utils/listFilters'
@@ -16,6 +16,7 @@ const listPageSize = 10
 const navigation = [
   { id: 'overview', label: 'Overview', icon: 'dashboard' },
   { id: 'workspaces', label: 'Workspaces', icon: 'store' },
+  { id: 'billing', label: 'Billing & lifecycle', icon: 'wallet' },
   { id: 'activity', label: 'Audit log', icon: 'clock' },
   { id: 'security', label: 'Security & recovery', icon: 'shield' },
 ]
@@ -23,6 +24,7 @@ const navigation = [
 const sectionInfo = {
   overview: ['Platform overview', 'A high-level view of TallyGo workspaces and access.'],
   workspaces: ['Workspaces', 'Review workspace access and manage trial status.'],
+  billing: ['Billing & lifecycle', 'Review UTR submissions and manage workspace subscription access.'],
   activity: ['Audit log', 'A record of Super Admin workspace access changes.'],
   security: ['Security & recovery', 'Manage recovery factors for your Super Admin account.'],
 }
@@ -37,14 +39,21 @@ function formatDate(value, withTime = false) {
 }
 
 function formatStatus(status) {
-  return status ? `${status.charAt(0).toUpperCase()}${status.slice(1)}` : 'Unknown'
+  const labels = {
+    pending_verification: 'Pending approval',
+    pending_delete: 'Deletion pending',
+  }
+  return labels[status] || (status ? `${status.charAt(0).toUpperCase()}${status.slice(1)}` : 'Unknown')
 }
 
 function StatusBadge({ status }) {
   const classes = {
     active: 'border-emerald-200 bg-emerald-50 text-emerald-700',
     trial: 'border-blue-200 bg-blue-50 text-blue-700',
+    pending_verification: 'border-amber-200 bg-amber-50 text-amber-800',
+    expired: 'border-orange-200 bg-orange-50 text-orange-800',
     suspended: 'border-red-200 bg-red-50 text-red-700',
+    pending_delete: 'border-red-300 bg-red-100 text-red-900',
   }
   return (
     <span className={`inline-flex min-h-7 items-center rounded-full border px-3 text-xs font-bold ${classes[status] || 'border-slate-200 bg-slate-50 text-slate-600'}`}>
@@ -154,38 +163,6 @@ function describeAuditEntry(entry) {
   return `Workspace remains ${formatStatus(next || previous)}`
 }
 
-function WorkspaceActions({ shop, onSelectStatus }) {
-  return (
-    <div className="grid gap-2 sm:grid-cols-3">
-      {shop.plan_status !== 'active' && (
-        <button
-          type="button"
-          className="btn-secondary min-h-10 w-full px-3 text-sm"
-          onClick={() => onSelectStatus(shop, 'active')}
-        >
-          Activate
-        </button>
-      )}
-      <button
-        type="button"
-        className="btn-secondary min-h-10 w-full px-3 text-sm"
-        onClick={() => onSelectStatus(shop, 'trial')}
-      >
-        Extend trial 30 days
-      </button>
-      {shop.plan_status !== 'suspended' && (
-        <button
-          type="button"
-          className="min-h-10 w-full rounded-control border border-red-200 bg-white px-3 text-sm font-bold text-red-700 transition hover:bg-red-50"
-          onClick={() => onSelectStatus(shop, 'suspended')}
-        >
-          Suspend
-        </button>
-      )}
-    </div>
-  )
-}
-
 function AuditEntry({ entry }) {
   return (
     <article className="flex flex-col gap-3 rounded-control border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -223,17 +200,19 @@ export default function SuperAdminDashboard() {
   const [metricDetails, setMetricDetails] = useState(null)
   const [metricPage, setMetricPage] = useState(1)
   const [selectedShop, setSelectedShop] = useState(null)
-  const [pendingAction, setPendingAction] = useState(null)
-  const [actionBusy, setActionBusy] = useState(false)
   const [feedback, setFeedback] = useState(null)
 
   const loadWorkspaces = useCallback(async () => {
     if (!isSupabaseConfigured) return
     try {
-      const { data, error: rpcError } = await supabase.rpc('list_super_admin_shops')
+      const { data, error: rpcError } = await supabase.rpc('list_super_admin_billing_organizations')
       if (rpcError) throw rpcError
       if (!Array.isArray(data)) throw new Error('Workspace list returned an unexpected response.')
-      setShops(data)
+      setShops(data.map((shop) => ({
+        ...shop,
+        plan_status: shop.effective_status,
+        business_type: shop.account_type,
+      })))
     } catch (caughtError) {
       setLoadError(caughtError?.message || 'Unable to load platform workspaces.')
     } finally {
@@ -305,58 +284,6 @@ export default function SuperAdminDashboard() {
   function selectMetricWorkspace(shop) {
     setMetricDetails(null)
     setSelectedShop(shop)
-  }
-
-  function chooseStatus(shop, status) {
-    const trialEndsAt = status === 'trial'
-      ? new Date(Math.max(Date.now(), Date.parse(shop.trial_ends_at) || 0) + 30 * 24 * 60 * 60 * 1000).toISOString()
-      : shop.trial_ends_at || null
-    const actionLabel = status === 'trial'
-      ? 'Extend trial'
-      : status === 'active'
-        ? 'Activate workspace'
-        : 'Suspend workspace'
-    setPendingAction({ shop, status, trialEndsAt, actionLabel })
-  }
-
-  async function confirmStatusChange() {
-    if (!pendingAction || actionBusy) return
-    const action = pendingAction
-    setActionBusy(true)
-    try {
-      const { data, error: rpcError } = await supabase.rpc('set_super_admin_shop_status', {
-        p_shop_id: action.shop.id,
-        p_plan_status: action.status,
-        p_trial_ends_at: action.trialEndsAt,
-      })
-      if (rpcError) throw rpcError
-      if (data !== true) throw new Error('Workspace was not found or its access status was not changed.')
-
-      const updatedShop = {
-        ...action.shop,
-        plan_status: action.status,
-        trial_ends_at: action.trialEndsAt,
-      }
-      setShops((current) => current.map((shop) => shop.id === updatedShop.id ? updatedShop : shop))
-      setSelectedShop(null)
-      setPendingAction(null)
-      setFeedback({
-        type: 'success',
-        title: 'Workspace updated',
-        message: `${updatedShop.shop_name} is now ${formatStatus(action.status).toLowerCase()}.`,
-      })
-      if (section === 'overview') refreshAudit(5)
-      if (section === 'activity') refreshAudit(100)
-    } catch (caughtError) {
-      setPendingAction(null)
-      setFeedback({
-        type: 'error',
-        title: 'Workspace update failed',
-        message: caughtError?.message || 'Unable to update workspace access.',
-      })
-    } finally {
-      setActionBusy(false)
-    }
   }
 
   async function logout() {
@@ -641,7 +568,10 @@ export default function SuperAdminDashboard() {
                     <option value="all">All statuses</option>
                     <option value="active">Active</option>
                     <option value="trial">Trial</option>
+                    <option value="pending_verification">Pending approval</option>
+                    <option value="expired">Expired</option>
                     <option value="suspended">Suspended</option>
+                    <option value="pending_delete">Deletion pending</option>
                   </select>
                 </div>
               </div>
@@ -748,6 +678,8 @@ export default function SuperAdminDashboard() {
             </section>
           )}
 
+          {section === 'billing' && <SuperAdminBilling />}
+
           {section === 'security' && (
             <div className="space-y-4">
               <div className="rounded-control border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-blue-900">
@@ -808,26 +740,15 @@ export default function SuperAdminDashboard() {
               </div>
             </div>
             <div className="mt-auto border-t border-slate-100 pt-5">
-              <h3 className="mb-3 text-sm font-bold text-obsidian">Workspace access actions</h3>
-              <WorkspaceActions shop={selectedShop} onSelectStatus={chooseStatus} />
+              <p className="text-sm leading-6 text-slate-600">Subscription approvals, trial extensions, suspension, and permanent deletion are managed in Billing &amp; lifecycle.</p>
+              <button type="button" className="btn-primary mt-3 min-h-10 px-4" onClick={() => navigateTo('billing')}>
+                Open billing controls
+              </button>
             </div>
           </aside>
         </div>
       )}
 
-      <ConfirmModal
-        open={Boolean(pendingAction)}
-        title={pendingAction?.actionLabel || 'Confirm workspace change'}
-        message={pendingAction?.status === 'suspended'
-          ? `Suspend ${pendingAction.shop.shop_name}? Its owner and workers will lose workspace access until it is reactivated.`
-          : pendingAction?.status === 'trial'
-            ? `Extend ${pendingAction?.shop.shop_name} by 30 days? The trial will end on ${formatDate(pendingAction?.trialEndsAt)}.`
-            : `Activate ${pendingAction?.shop.shop_name} and restore workspace access?`}
-        confirmLabel={actionBusy ? 'Updating…' : pendingAction?.actionLabel || 'Confirm'}
-        confirmDisabled={actionBusy}
-        onConfirm={confirmStatusChange}
-        onCancel={() => { if (!actionBusy) setPendingAction(null) }}
-      />
       <StatusModal
         open={Boolean(feedback)}
         type={feedback?.type || 'error'}

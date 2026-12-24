@@ -195,16 +195,22 @@ async function getWorkerSession(token: string, includeHistory = false) {
 
   const { data: shop, error: shopError } = await serviceClient
     .from('shops')
-    .select('shop_name, location_mode, shop_lat, shop_lng, salary_basis, plan_status, trial_ends_at, shift_start, shift_end, shift_hours, late_allowance_minutes, overtime_grace_minutes')
+    .select('shop_name, location_mode, shop_lat, shop_lng, salary_basis, shift_start, shift_end, shift_hours, late_allowance_minutes, overtime_grace_minutes')
     .eq('id', worker.shop_id)
     .maybeSingle()
 
   if (shopError) throw new Error(`Shop lookup failed (${shopError.code || 'unknown'}).`)
   if (!shop) return null
-  if (
-    shop.plan_status === 'suspended' ||
-    (shop.plan_status === 'trial' && shop.trial_ends_at && new Date(shop.trial_ends_at).getTime() < Date.now())
-  ) return null
+  const billingState = await getShopBillingState(worker.shop_id)
+  if (!billingState.operational_allowed) {
+    const { error: revokeError } = await serviceClient
+      .from('worker_sessions')
+      .update({ revoked_at: new Date().toISOString() })
+      .eq('id', session.id)
+      .is('revoked_at', null)
+    if (revokeError) throw new Error(`Worker session revocation failed (${revokeError.code || 'unknown'}).`)
+    return null
+  }
 
   const today = getIndiaDate()
   const [attendanceResult, holidayResult] = await Promise.all([
@@ -319,6 +325,15 @@ async function getWorkerSession(token: string, includeHistory = false) {
   }
 }
 
+async function getShopBillingState(shopId: string) {
+  if (!serviceClient) throw new Error('Worker auth service is not configured.')
+  const { data, error } = await serviceClient.rpc('get_shop_billing_state', { p_shop_id: shopId })
+  if (error || !data) {
+    throw new Error(`Shop billing status lookup failed (${error?.code || 'unknown'}).`)
+  }
+  return data as { operational_allowed: boolean; effective_status: string }
+}
+
 Deno.serve(async (request: Request) => {
   if (request.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
@@ -376,21 +391,14 @@ Deno.serve(async (request: Request) => {
         return respond(401, { error: 'Invalid mobile number or PIN.' })
       }
 
-      const { data: shopAccess, error: shopAccessError } = await serviceClient
-        .from('shops')
-        .select('plan_status, trial_ends_at')
-        .eq('id', result.shop_id)
-        .maybeSingle()
-      if (shopAccessError || !shopAccess) {
-        console.error('Worker shop access lookup failed:', shopAccessError?.code || 'not_found')
+      let shopBillingState
+      try {
+        shopBillingState = await getShopBillingState(result.shop_id)
+      } catch {
+        console.error('Worker shop billing lookup failed.')
         return respond(503, { error: 'Worker authentication is temporarily unavailable.' })
       }
-      if (
-        shopAccess.plan_status === 'suspended' ||
-        (shopAccess.plan_status === 'trial' &&
-          shopAccess.trial_ends_at &&
-          new Date(shopAccess.trial_ends_at).getTime() < Date.now())
-      ) {
+      if (!shopBillingState.operational_allowed) {
         return respond(403, { error: 'This shop is not currently active. Please contact the owner.' })
       }
 
@@ -528,12 +536,13 @@ Deno.serve(async (request: Request) => {
 
       const { data: shop, error: shopError } = await serviceClient
         .from('shops')
-        .select('location_mode, shop_lat, shop_lng, plan_status')
+        .select('location_mode, shop_lat, shop_lng')
         .eq('id', session.worker.shop_id)
         .maybeSingle()
       if (shopError || !shop) return respond(503, { error: 'Shop location is unavailable.' })
-      if (shop.plan_status === 'suspended') {
-        return respond(403, { error: 'This shop subscription is suspended.' })
+      const attendanceBillingState = await getShopBillingState(session.worker.shop_id)
+      if (!attendanceBillingState.operational_allowed) {
+        return respond(403, { error: 'This shop subscription does not allow attendance operations.' })
       }
 
       let distanceMeters: number | null = null
@@ -630,12 +639,13 @@ Deno.serve(async (request: Request) => {
 
       const { data: shop, error: shopError } = await serviceClient
         .from('shops')
-        .select('salary_basis, shift_start, shift_end, shift_hours, overtime_grace_minutes, plan_status')
+        .select('salary_basis, shift_start, shift_end, shift_hours, overtime_grace_minutes')
         .eq('id', session.worker.shop_id)
         .maybeSingle()
       if (shopError || !shop) return respond(503, { error: 'Shop settings are unavailable.' })
-      if (shop.plan_status === 'suspended') {
-        return respond(403, { error: 'This shop subscription is suspended.' })
+      const clockOutBillingState = await getShopBillingState(session.worker.shop_id)
+      if (!clockOutBillingState.operational_allowed) {
+        return respond(403, { error: 'This shop subscription does not allow attendance operations.' })
       }
       if (!shop.shift_start || !shop.shift_end || !Number.isFinite(Number(shop.shift_hours)) || Number(shop.shift_hours) <= 0) {
         return respond(409, { error: 'The owner must set shift start, shift end, and shift hours before clock-out.' })

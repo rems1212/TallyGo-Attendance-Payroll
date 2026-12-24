@@ -5,6 +5,7 @@ import SelectField from '../../components/ui/SelectField'
 import StatusModal from '../../components/ui/StatusModal'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabaseConfigError } from '../../lib/supabase'
+import { SignupSubscriptionOffers } from './OwnerBilling'
 
 export default function OwnerAuth({ mode }) {
   const navigate = useNavigate()
@@ -114,6 +115,7 @@ export default function OwnerAuth({ mode }) {
                   <option value="factory">Factory</option>
                 </SelectField>
               </label>
+              <SignupSubscriptionOffers selectedType={businessType} />
             </>
           )}
           <label className="field-label">
