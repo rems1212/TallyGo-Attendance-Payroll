@@ -141,7 +141,6 @@ export default function OwnerDashboard() {
   const [moreOpen, setMoreOpen] = useState(false)
   const [moreMounted, setMoreMounted] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [subscriptionModalRequest, setSubscriptionModalRequest] = useState(0)
   useEffect(() => {
     if (!moreMounted || moreOpen) return undefined
 
@@ -1397,8 +1396,7 @@ export default function OwnerDashboard() {
         shopId={ownerShop.id}
         onRefresh={() => refreshBilling()}
         onLogout={logout}
-        blocking
-        modalRequest={subscriptionModalRequest}
+        mode="page"
       />
     )
   }
@@ -1444,7 +1442,6 @@ export default function OwnerDashboard() {
                     onClick={() => {
                       setTab(id)
                       setMoreOpen(false)
-                      if (id === 'subscription') setSubscriptionModalRequest((request) => request + 1)
                     }}
                     title={sidebarCollapsed ? label : undefined}
                     aria-current={tab === id ? 'page' : undefined}
@@ -1488,8 +1485,7 @@ export default function OwnerDashboard() {
             state={billingState}
             shopId={ownerShop.id}
             onRefresh={() => refreshBilling()}
-            onLogout={logout}
-            modalRequest={subscriptionModalRequest}
+            onOpenSubscription={() => setTab('subscription')}
           />
         <>
             <div className="mb-5 flex flex-wrap items-end gap-4">
@@ -2064,6 +2060,16 @@ export default function OwnerDashboard() {
                 </form>
                 <RecoveryFactorSettings />
               </div>
+            )}
+
+            {tab === 'subscription' && (
+              <OwnerBilling
+                state={billingState}
+                shopId={ownerShop.id}
+                onRefresh={() => refreshBilling()}
+                onLogout={logout}
+                mode="page"
+              />
             )}
 
             {tab === 'payroll' && (

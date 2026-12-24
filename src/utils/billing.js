@@ -65,8 +65,62 @@ export function getFoundingSlotsRemaining(total, claimed) {
   return Math.max(0, Number(total || 0) - Number(claimed || 0))
 }
 
-export function getApprovedPeriodEnd(currentPeriodEnd, now = new Date()) {
+export function getApprovedPeriodEnd(currentPeriodEnd, now = new Date(), termMonths = 1) {
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime()
   const existingEnd = timestamp(currentPeriodEnd)
-  return new Date(Math.max(nowMs, existingEnd ?? 0) + 30 * DAY_MS).toISOString()
+  const end = new Date(Math.max(nowMs, existingEnd ?? 0))
+  const originalDay = end.getUTCDate()
+  end.setUTCDate(1)
+  end.setUTCMonth(end.getUTCMonth() + Number(termMonths))
+  const lastDayOfMonth = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate()
+  end.setUTCDate(Math.min(originalDay, lastDayOfMonth))
+  return end.toISOString()
+}
+
+export function getBillingPlanQuote(offers, cohortType, planTier, termMonths) {
+  const plan = Array.isArray(offers) ? offers.find((entry) => entry.account_type === planTier) : null
+  const price = plan?.term_prices?.find((entry) => (
+    entry.cohort_type === cohortType &&
+    Number(entry.billing_term_months) === Number(termMonths)
+  ))
+  return price || null
+}
+
+export function getBillingPresentation(state, paidAmount) {
+  if (state?.effective_status === 'active') {
+    const activeUntil = state.current_period_end
+      ? new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(state.current_period_end))
+      : '—'
+    const paid = Number(paidAmount) > 0
+      ? ` · Paid ${new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(paidAmount))}`
+      : ''
+    return {
+      statusLabel: `Active until ${activeUntil}${paid}`,
+      showPaymentAction: false,
+      showTrialReminder: false,
+    }
+  }
+  if (state?.effective_status === 'trial') {
+    return {
+      statusLabel: `10-Day Trial (${state.days_remaining ?? 0} days left)`,
+      showPaymentAction: true,
+      showTrialReminder: false,
+    }
+  }
+  if (state?.billing_status === 'pending_verification' || state?.effective_status === 'pending_verification') {
+    return {
+      statusLabel: 'Payment under review',
+      showPaymentAction: true,
+      showTrialReminder: false,
+    }
+  }
+  return {
+    statusLabel: state?.effective_status === 'suspended'
+      ? 'Suspended'
+      : state?.effective_status === 'pending_delete'
+        ? 'Deletion pending'
+        : 'Subscription expired',
+    showPaymentAction: true,
+    showTrialReminder: false,
+  }
 }

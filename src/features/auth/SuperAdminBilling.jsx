@@ -6,13 +6,6 @@ import { getFunctionErrorMessage } from '../../utils/functionError'
 
 const pageSize = 10
 const initialConfig = {
-  founding_slots_total: '10',
-  shop_mrp_amount: '699',
-  shop_offer_amount: '499',
-  showroom_mrp_amount: '1499',
-  showroom_offer_amount: '1199',
-  factory_mrp_amount: '2999',
-  factory_offer_amount: '2499',
   payment_instructions: '',
   support_contact: '',
 }
@@ -25,19 +18,8 @@ function formatCurrency(value) {
   }).format(Number(value) || 0)
 }
 
-function getPlan(catalog, type) {
-  return catalog?.plans?.find((plan) => plan.account_type === type) || {}
-}
-
 function getEditableConfig(catalog) {
   return {
-    founding_slots_total: String(catalog?.founding_slots_total ?? 10),
-    shop_mrp_amount: String(getPlan(catalog, 'shop').mrp_amount ?? 699),
-    shop_offer_amount: String(getPlan(catalog, 'shop').founding_amount ?? 499),
-    showroom_mrp_amount: String(getPlan(catalog, 'showroom').mrp_amount ?? 1499),
-    showroom_offer_amount: String(getPlan(catalog, 'showroom').founding_amount ?? 1199),
-    factory_mrp_amount: String(getPlan(catalog, 'factory').mrp_amount ?? 2999),
-    factory_offer_amount: String(getPlan(catalog, 'factory').founding_amount ?? 2499),
     payment_instructions: catalog?.payment_instructions || '',
     support_contact: catalog?.support_contact || '',
   }
@@ -253,33 +235,9 @@ export default function SuperAdminBilling() {
   }
 
   async function saveOfferConfig() {
-    const numericKeys = [
-      'founding_slots_total',
-      'shop_mrp_amount',
-      'shop_offer_amount',
-      'showroom_mrp_amount',
-      'showroom_offer_amount',
-      'factory_mrp_amount',
-      'factory_offer_amount',
-    ]
-    const values = numericKeys.map((key) => Number(config[key]))
-    if (values.some((value) => !Number.isInteger(value) || value < 0)
-      || values.slice(1).some((value) => value <= 0)
-      || Number(config.shop_offer_amount) > Number(config.shop_mrp_amount)
-      || Number(config.showroom_offer_amount) > Number(config.showroom_mrp_amount)
-      || Number(config.factory_offer_amount) > Number(config.factory_mrp_amount)) {
-      setError('Slots must be non-negative whole numbers; each offer price must be positive and no greater than its MRP.')
-      return
-    }
     const result = await invokeRpc('update_billing_offer_config', {
       p_config: {
-        founding_slots_total: Number(config.founding_slots_total),
-        shop_mrp_amount: Number(config.shop_mrp_amount),
-        shop_founding_amount: Number(config.shop_offer_amount),
-        showroom_mrp_amount: Number(config.showroom_mrp_amount),
-        showroom_founding_amount: Number(config.showroom_offer_amount),
-        factory_mrp_amount: Number(config.factory_mrp_amount),
-        factory_founding_amount: Number(config.factory_offer_amount),
+        founding_slots_total: 10,
         payment_instructions: config.payment_instructions,
         support_contact: config.support_contact,
       },
@@ -294,7 +252,9 @@ export default function SuperAdminBilling() {
       p_payment_id: review.payment.id,
       p_decision: approved ? 'approve' : 'reject',
       p_admin_note: review.note.trim() || null,
-    }, approved ? 'Payment approved and subscription extended by 30 days.' : 'Payment rejected.')
+    }, approved
+      ? `Payment approved and subscription extended by ${review.payment.billing_term_months || 1} ${Number(review.payment.billing_term_months) === 1 ? 'month' : 'months'}.`
+      : 'Payment rejected.')
     if (result) setReview(null)
   }
 
@@ -413,9 +373,9 @@ export default function SuperAdminBilling() {
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-blue-700">Founding offer</p>
-            <h2 className="mt-1 text-lg font-extrabold text-obsidian">Server-driven plans &amp; payment instructions</h2>
-            <p className="mt-1 text-sm text-slate-600">{remainingSlots} of {catalog?.founding_slots_total ?? 10} founding slots remain. Claimed slots: {catalog?.founding_slots_claimed ?? 0}.</p>
+            <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-blue-700">Billing configuration</p>
+            <h2 className="mt-1 text-lg font-extrabold text-obsidian">Server-backed pricing &amp; payment instructions</h2>
+            <p className="mt-1 text-sm text-slate-600">First 10 approved subscriptions use the founding price cohort. {remainingSlots} founding slots remain; {catalog?.founding_slots_claimed ?? 0} claimed.</p>
           </div>
           <button type="button" className="btn-secondary min-h-10 px-4" disabled={loading || busy} onClick={() => void refreshData()}>
             Refresh billing
@@ -423,29 +383,29 @@ export default function SuperAdminBilling() {
         </div>
 
         <div className="mt-5 grid gap-4 md:grid-cols-3">
-          {[
-            ['Shop', 'shop'],
-            ['Showroom', 'showroom'],
-            ['Factory', 'factory'],
-          ].map(([label, key]) => (
-            <div className="rounded-xl border border-slate-200 p-4" key={key}>
-              <h3 className="font-bold text-obsidian">{label}</h3>
-              <div className="mt-3 grid grid-cols-2 gap-3">
-                <FormField label="MRP (₹)">
-                  <input className="input min-h-10 w-full" inputMode="numeric" min="0" type="number" value={config[`${key}_mrp_amount`]} onChange={(event) => setConfig((current) => ({ ...current, [`${key}_mrp_amount`]: event.target.value }))} />
-                </FormField>
-                <FormField label="Offer (₹)">
-                  <input className="input min-h-10 w-full" inputMode="numeric" min="0" type="number" value={config[`${key}_offer_amount`]} onChange={(event) => setConfig((current) => ({ ...current, [`${key}_offer_amount`]: event.target.value }))} />
-                </FormField>
+          {(catalog?.plans || []).map((plan) => (
+            <div className="rounded-xl border border-slate-200 p-4" key={plan.account_type}>
+              <h3 className="font-bold capitalize text-obsidian">{plan.account_type}</h3>
+              <p className="mt-1 text-xs text-slate-500">{plan.worker_band} workers</p>
+              <div className="mt-3 space-y-3">
+                {[1, 6, 12].map((months) => {
+                  const founding = plan.term_prices?.find((price) => price.cohort_type === 'founding' && Number(price.billing_term_months) === months)
+                  const standard = plan.term_prices?.find((price) => price.cohort_type === 'standard' && Number(price.billing_term_months) === months)
+                  return (
+                    <div className="border-t border-slate-100 pt-3 first:border-0 first:pt-0" key={months}>
+                      <p className="text-xs font-bold text-slate-700">{months} {months === 1 ? 'month' : 'months'}</p>
+                      <p className="mt-1 text-xs text-slate-600">Founding: <strong className="text-obsidian">{formatCurrency(founding?.quoted_amount)}</strong>{Number(founding?.discount_amount) > 0 ? ` · Save ${formatCurrency(founding.discount_amount)}` : ''}</p>
+                      <p className="mt-1 text-xs text-slate-600">Standard: <strong className="text-obsidian">{formatCurrency(standard?.quoted_amount)}</strong>{Number(standard?.discount_amount) > 0 ? ` · Save ${formatCurrency(standard.discount_amount)}` : ''}</p>
+                    </div>
+                  )
+                })}
               </div>
             </div>
           ))}
+          {!catalog?.plans?.length && <p className="text-sm text-slate-500">Loading server price schedule…</p>}
         </div>
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <FormField label="Founding slots total" hint="The cap applies to first-time activations; claimed slots are not released on deletion.">
-            <input className="input min-h-10 w-full" inputMode="numeric" min="0" type="number" value={config.founding_slots_total} onChange={(event) => setConfig((current) => ({ ...current, founding_slots_total: event.target.value }))} />
-          </FormField>
           <FormField label="Support contact" hint="Shown to owners in billing and blocked-account notices.">
             <input className="input min-h-10 w-full" maxLength={200} value={config.support_contact} onChange={(event) => setConfig((current) => ({ ...current, support_contact: event.target.value }))} />
           </FormField>
@@ -456,7 +416,7 @@ export default function SuperAdminBilling() {
           </FormField>
         </div>
         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-slate-500">A price update affects new submissions. Existing submitted quotes remain unchanged.</p>
+          <p className="text-xs text-slate-500">Plan pricing is fixed in the server price table. Existing UTR quotes remain unchanged.</p>
           <button type="button" className="btn-primary min-h-10 px-4" disabled={busy || loading || !catalog} onClick={() => void saveOfferConfig()}>Save billing settings</button>
         </div>
       </section>
@@ -552,16 +512,17 @@ export default function SuperAdminBilling() {
                     <StatusPill status={payment.status || 'pending'} />
                   </div>
                   <p className="mt-1 break-all text-xs text-slate-500">UTR: {payment.utr_reference} · {formatDate(payment.payment_date)}</p>
-                  <p className="mt-1 text-xs text-slate-500">{payment.plan_tier} plan · {payment.is_founding_rate ? 'Founding rate' : 'Standard rate'} · Submitted {formatDate(payment.created_at, true)}</p>
+                  <p className="mt-1 text-xs text-slate-500">{payment.plan_tier} · {payment.cohort_type || (payment.is_founding_rate ? 'founding' : 'standard')} cohort · {payment.billing_term_months || 1} {Number(payment.billing_term_months) === 1 ? 'month' : 'months'} · Submitted {formatDate(payment.created_at, true)}</p>
                   {payment.proof_url && <a className="mt-2 inline-flex text-sm font-bold text-blue-700 underline" href={payment.proof_url} rel="noreferrer" target="_blank">Open payment proof</a>}
                 </div>
                 <div>
                   <p className="text-xl font-extrabold text-obsidian">{formatCurrency(payment.quoted_amount)}</p>
-                  <p className="text-xs text-slate-500">Quoted monthly amount</p>
+                  <p className="text-xs text-slate-500">Total payable</p>
+                  {Number(payment.discount_amount) > 0 && <p className="mt-1 text-xs font-semibold text-emerald-700">Saved {formatCurrency(payment.discount_amount)}</p>}
                 </div>
                 {(payment.status || 'pending') === 'pending' ? (
                   <div className="flex flex-wrap gap-2 lg:justify-end">
-                    <ActionButton onClick={() => { setError(''); setReview({ payment, decision: 'approved', note: '' }) }}>Approve +30 days</ActionButton>
+                    <ActionButton onClick={() => { setError(''); setReview({ payment, decision: 'approved', note: '' }) }}>Approve {payment.billing_term_months || 1} mo</ActionButton>
                     <ActionButton danger onClick={() => { setError(''); setReview({ payment, decision: 'rejected', note: '' }) }}>Reject</ActionButton>
                   </div>
                 ) : (
@@ -632,7 +593,7 @@ export default function SuperAdminBilling() {
       {review && (
         <AdminActionModal
           title={review.decision === 'approved' ? 'Approve payment' : 'Reject payment'}
-          confirmLabel={review.decision === 'approved' ? 'Approve +30 days' : 'Reject payment'}
+          confirmLabel={review.decision === 'approved' ? `Approve ${review.payment.billing_term_months || 1} month${Number(review.payment.billing_term_months) === 1 ? '' : 's'}` : 'Reject payment'}
           tone={review.decision === 'approved' ? 'primary' : 'danger'}
           busy={busy}
           onConfirm={() => void reviewPaymentSubmission()}
@@ -640,7 +601,7 @@ export default function SuperAdminBilling() {
         >
           <p className="text-sm leading-6 text-slate-600">
             {review.decision === 'approved'
-              ? `Confirm ${formatCurrency(review.payment.quoted_amount)} for ${review.payment.organization_name}. This activates the approved server-validated rate and extends access by 30 days.`
+              ? `Confirm ${formatCurrency(review.payment.quoted_amount)} for ${review.payment.organization_name}. This activates the server-validated ${review.payment.cohort_type || 'standard'} rate for ${review.payment.billing_term_months || 1} month${Number(review.payment.billing_term_months) === 1 ? '' : 's'}.`
               : `Reject the submitted UTR for ${review.payment.organization_name}. Add a clear reason so the owner can correct it.`}
           </p>
           <FormField label={review.decision === 'approved' ? 'Admin note (optional)' : 'Rejection reason'}>

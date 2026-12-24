@@ -42,6 +42,11 @@ Owner/Manager and Super Admin login pages link to the in-app `#/reset-password` 
 - `202612170003_salary_payout_ledger.sql`: owner-scoped salary payout records, covered period, actual payout date, payment mode, and payout history access.
 - `202612220001_secure_account_recovery.sql`: owner and controlled Super Admin recovery profiles, hashed backup codes, short-lived challenges/reset tokens, rate-limit attempts, and audit records.
 - `202612230001_super_admin_audit_log.sql`: AAL2-protected Super Admin audit history for workspace status and trial changes.
+- `202612230002_assisted_billing_lifecycle.sql`: assisted UTR billing, server-controlled subscription status, founding offers, approval controls, and billing audit history.
+- `202612240001_selectable_billing_plans.sql`: supports approved plan selection when owners submit payment proof.
+- `202612240002_billing_terms_and_server_pricing.sql`: fixed server-side Founding/Standard price lookup for 1, 6, and 12 months; records term/cohort/discount on UTR submissions and applies approved term extensions with an atomic 10-slot cap.
+
+After applying the billing-term migration, run `supabase/tests/billing_term_price_checks.sql` in the Supabase SQL Editor to verify all 18 fixed prices, client access restrictions, and payment/approval RPC contracts.
 
 Apply only migrations that are not already present in the target database, in version order. The Phase 1 corrective migration must succeed before the operational migration. Review both corrective migrations against the target catalog before applying them; neither reruns the initial schema migration.
 If PostgREST still returns a missing-relation/function response after applying it, verify that `public` is included in the project's **API → Exposed schemas** setting and that the schema cache has reloaded.
