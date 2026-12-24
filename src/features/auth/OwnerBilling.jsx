@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getIndiaDate } from '../../utils/date'
 import { getBillingPlanQuote, getBillingPresentation } from '../../utils/billing'
+import SelectField from '../../components/ui/SelectField'
 import { supabase } from '../../lib/supabase'
 
 function formatCurrency(value) {
@@ -155,13 +156,15 @@ export default function OwnerBilling({
   onLogout,
   mode = 'strip',
   onOpenSubscription,
+  preferredPlanTier,
+  openPaymentFormRequest = 0,
 }) {
   const [history, setHistory] = useState([])
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState('')
   const [billingTerm, setBillingTerm] = useState(1)
-  const [selectedPlanTier, setSelectedPlanTier] = useState(state.account_type || 'shop')
-  const [paymentFormOpen, setPaymentFormOpen] = useState(false)
+  const [selectedPlanTier, setSelectedPlanTier] = useState(preferredPlanTier || state.account_type || 'shop')
+  const [paymentFormOpen, setPaymentFormOpen] = useState(() => openPaymentFormRequest > 0)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
@@ -199,10 +202,17 @@ export default function OwnerBilling({
     state.is_founding_offer_eligible && Number(state.founding_slots_remaining) > 0
   ) ? 'founding' : 'standard'
   const selectedQuote = getBillingPlanQuote(state.offers, cohortType, selectedPlanTier, billingTerm)
-  const canSubmit = !hasPendingPayment &&
+  const canSubmit = !historyLoading &&
+    !hasPendingPayment &&
     state.effective_status !== 'suspended' &&
     state.effective_status !== 'pending_delete' &&
     Boolean(selectedQuote)
+
+  useEffect(() => {
+    if (paymentFormOpen && canSubmit) {
+      document.getElementById('billing-payment-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [canSubmit, paymentFormOpen])
 
   async function submitPayment(event) {
     event.preventDefault()
@@ -296,11 +306,11 @@ export default function OwnerBilling({
               </div>
               <label className="field-label w-full sm:max-w-56">
                 Billing period
-                <select className="field-input" value={billingTerm} onChange={(event) => setBillingTerm(Number(event.target.value))}>
+                <SelectField className="field-input" aria-label="Billing period" value={billingTerm} onChange={(event) => setBillingTerm(Number(event.target.value))}>
                   <option value="1">1 Month</option>
                   <option value="6">6 Months</option>
                   <option value="12">12 Months</option>
-                </select>
+                </SelectField>
               </label>
             </div>
 
@@ -382,7 +392,7 @@ export default function OwnerBilling({
             )}
 
             {paymentFormOpen && canSubmit && (
-              <div className="mt-5 border-t border-slate-100 pt-5">
+              <div id="billing-payment-form" className="mt-5 border-t border-slate-100 pt-5">
                 <PaymentInstructions instructions={instructions} supportText={supportText} />
                 <form className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={submitPayment}>
                   <label className="field-label sm:col-span-2">

@@ -1,0 +1,229 @@
+import { useEffect } from 'react'
+import Icon from '../../components/ui/Icon'
+import { getBillingPlanQuote } from '../../utils/billing'
+
+function formatCurrency(value) {
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(Number(value) || 0)
+}
+
+function ModalShell({ children, onClose, dismissible = true, width = 'max-w-xl' }) {
+  useEffect(() => {
+    if (!dismissible || !onClose) return undefined
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') onClose()
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [dismissible, onClose])
+
+  return (
+    <div
+      className="fixed inset-0 z-[180] flex items-center justify-center overflow-y-auto bg-obsidian/55 p-3 backdrop-blur-sm sm:p-5"
+      style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+      role="presentation"
+    >
+      {dismissible && onClose && (
+        <button
+          type="button"
+          className="absolute inset-0 cursor-default"
+          aria-label="Close subscription notice"
+          onClick={onClose}
+        />
+      )}
+      <section
+        className={`relative my-auto max-h-[calc(100dvh-1.5rem)] w-full ${width} overflow-y-auto overscroll-contain rounded-card border border-slate-200 bg-white shadow-2xl sm:max-h-[calc(100dvh-2.5rem)]`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="owner-entry-modal-title"
+      >
+        {children}
+      </section>
+    </div>
+  )
+}
+
+function ModalHeading({ eyebrow, title, description, onClose }) {
+  return (
+    <header className="flex items-start justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:px-6 sm:py-5">
+      <div className="min-w-0">
+        {eyebrow && <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-cobalt">{eyebrow}</p>}
+        <h2 id="owner-entry-modal-title" className="mt-1 break-words font-heading text-xl font-bold text-obsidian sm:text-2xl">{title}</h2>
+        {description && <p className="mt-1 text-sm leading-6 text-slate-600">{description}</p>}
+      </div>
+      {onClose && (
+        <button
+          type="button"
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-control border border-slate-200 text-slate-600 transition hover:bg-slate-50 hover:text-obsidian focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt"
+          onClick={onClose}
+          aria-label="Cancel"
+          title="Cancel"
+        >
+          <Icon name="close" size={19} />
+        </button>
+      )}
+    </header>
+  )
+}
+
+function EntryActions({ onCancel, onContinue, continueLabel }) {
+  return (
+    <div className="flex flex-col-reverse gap-2 border-t border-slate-100 px-4 py-4 sm:flex-row sm:justify-end sm:px-6">
+      {onCancel && <button type="button" className="btn-secondary min-h-11 w-full px-5 sm:w-auto" onClick={onCancel}>Cancel</button>}
+      {onContinue && <button type="button" className="btn-primary min-h-11 w-full px-5 sm:w-auto" onClick={onContinue}>{continueLabel}</button>}
+    </div>
+  )
+}
+
+export default function OwnerBillingEntryModal({
+  type,
+  state,
+  onClose,
+  onContinue,
+  onPosterCancel,
+  onChoosePlan,
+}) {
+  if (!type || type === 'founding-handoff') return null
+
+  const supportContact = state?.support_contact || 'TallyGo support contact is not configured yet.'
+  const plans = state?.offers || []
+  const remaining = Math.max(0, Number(state?.founding_slots_remaining) || 0)
+  const cohort = state?.is_founding_offer || (state?.is_founding_offer_eligible && remaining > 0)
+    ? 'founding'
+    : 'standard'
+  if (type === 'suspended') {
+    return (
+      <ModalShell dismissible={false} width="max-w-lg">
+        <div className="p-5 sm:p-7">
+          <span className="grid h-12 w-12 place-items-center rounded-2xl bg-red-50 text-red-700">
+            <Icon name="shield" size={23} />
+          </span>
+          <h2 id="owner-entry-modal-title" className="mt-4 font-heading text-xl font-bold text-obsidian">Workspace suspended</h2>
+          <p className="mt-2 break-words text-sm leading-6 text-slate-700">{state?.reason || 'Workspace access is currently restricted.'}</p>
+          <p className="mt-4 rounded-control border border-red-100 bg-red-50 p-3 text-sm text-red-900">
+            Contact support: <span className="font-bold break-words">{supportContact}</span>
+          </p>
+        </div>
+      </ModalShell>
+    )
+  }
+
+  if (type === 'expired') {
+    return (
+      <ModalShell onClose={onClose} width="max-w-lg">
+        <ModalHeading
+          eyebrow="Workspace access"
+          title="Your subscription has expired"
+          description="Renew your plan by submitting payment proof. Workspace access remains restricted until the payment is approved."
+          onClose={onClose}
+        />
+        <div className="px-4 py-4 sm:px-6">
+          <p className="text-sm leading-6 text-slate-600">Your plan, billing period, and server-verified amount are available on the Subscription page.</p>
+          <p className="mt-3 text-xs text-slate-500">Support: {supportContact}</p>
+        </div>
+        <EntryActions onCancel={onClose} onContinue={onContinue} continueLabel="Submit payment UTR" />
+      </ModalShell>
+    )
+  }
+
+  if (type === 'expiry-reminder') {
+    const trial = state?.effective_status === 'trial'
+    const daysRemaining = Number(state?.days_remaining) || 0
+    return (
+      <ModalShell onClose={onClose} width="max-w-lg">
+        <ModalHeading
+          eyebrow={trial ? '10-day free trial' : 'Subscription renewal'}
+          title={trial ? 'Your free trial is ending soon' : 'Your plan is ending soon'}
+          description={`${daysRemaining} ${daysRemaining === 1 ? 'day' : 'days'} remaining${Number(state?.monthly_amount) > 0 ? ` · Monthly amount ${formatCurrency(state.monthly_amount)}` : ''}.`}
+          onClose={onClose}
+        />
+        <div className="px-4 py-4 sm:px-6">
+          <p className="text-sm leading-6 text-slate-600">Review your server-priced plan and submit a UTR when you are ready. No payment gateway is used.</p>
+          <p className="mt-3 text-xs text-slate-500">Support: {supportContact}</p>
+        </div>
+        <EntryActions onCancel={onClose} onContinue={onContinue} continueLabel="View subscription" />
+      </ModalShell>
+    )
+  }
+
+  if (type === 'founding-poster') {
+    return (
+      <ModalShell onClose={onClose} width="max-w-2xl">
+        <ModalHeading
+          eyebrow="Limited founding offer"
+          title="First 10 Onboardings / Subscriptions Offer"
+          description="Choose a TallyGo plan built for your team. Founding prices are confirmed by the server when your payment is reviewed."
+          onClose={onClose}
+        />
+        <div className="p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+            <div className="min-w-0">
+              <p className="font-bold text-amber-950">Founding offer · first 10 only</p>
+              <p className="mt-1 text-sm text-amber-900">Available to the first 10 approved organizations.</p>
+            </div>
+            <span className="shrink-0 rounded-full bg-white px-3 py-2 text-sm font-bold text-amber-950 shadow-sm">
+              {remaining} {remaining === 1 ? 'slot' : 'slots'} left
+            </span>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            {plans.map((plan) => (
+              <div key={plan.account_type} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
+                <h3 className="font-heading text-base font-bold capitalize text-obsidian">{plan.account_type}</h3>
+                <p className="mt-1 text-xs text-slate-500">{plan.worker_band} workers</p>
+                <span className="mt-3 inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-800">Founding price</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <EntryActions onCancel={onPosterCancel} continueLabel="Cancel" />
+      </ModalShell>
+    )
+  }
+
+  if (type === 'founding-plan') {
+    return (
+      <ModalShell onClose={onClose} width="max-w-4xl">
+        <ModalHeading
+          eyebrow={cohort === 'founding' ? 'First 10 subscriptions only' : 'Server-priced subscriptions'}
+          title="Choose Your TallyGo Plan"
+          description="Select a plan to continue to the inline Subscription workspace, where you can choose a billing period and submit your UTR."
+          onClose={onClose}
+        />
+        <div className="grid gap-3 p-4 sm:grid-cols-3 sm:p-6">
+          {plans.map((plan) => {
+            const quote = getBillingPlanQuote(plans, cohort, plan.account_type, 1)
+            return (
+              <button
+                type="button"
+                key={plan.account_type}
+                className="flex min-w-0 min-h-48 flex-col rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-cobalt hover:bg-blue-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt sm:p-5"
+                onClick={() => onChoosePlan?.(plan.account_type)}
+              >
+                <span className="flex w-full items-start justify-between gap-2">
+                  <span className="min-w-0">
+                    <span className="block font-heading text-lg font-bold capitalize text-obsidian">{plan.account_type}</span>
+                    <span className="mt-1 block text-xs text-slate-500">{plan.worker_band} workers</span>
+                  </span>
+                  <Icon name="next" size={18} className="shrink-0 text-cobalt" />
+                </span>
+                <span className="mt-auto pt-5">
+                  {quote?.discount_amount > 0 && <span className="block text-sm text-slate-400 line-through">{formatCurrency(quote.base_amount)}</span>}
+                  <span className="block font-heading text-2xl font-bold tabular-nums text-obsidian">{quote ? formatCurrency(quote.quoted_amount) : '—'}</span>
+                  <span className="mt-1 block text-xs text-slate-500">1 month · {cohort === 'founding' ? 'Founding offer' : 'Standard rate'}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+        <EntryActions onCancel={onClose} />
+      </ModalShell>
+    )
+  }
+
+  return null
+}

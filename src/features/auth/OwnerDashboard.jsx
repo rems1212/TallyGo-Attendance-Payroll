@@ -9,6 +9,7 @@ import StatusModal from '../../components/ui/StatusModal'
 import RecoveryFactorSettings from './RecoveryFactorSettings'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import OwnerBilling from './OwnerBilling'
+import OwnerBillingEntryModal from './OwnerBillingEntryModal'
 import { DatePicker, DateTimePicker, MonthPicker, TimePicker } from '../../components/ui/ProfessionalCalendar'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
@@ -24,6 +25,14 @@ import {
 } from '../../utils/payroll'
 import { getIndiaDate } from '../../utils/date'
 import { matchesAmountRange, paginateItems } from '../../utils/listFilters'
+import {
+  getExpiryReminderDismissalKey,
+  getFoundingSequenceDismissalKey,
+  getOwnerEntryPopup,
+  resolveOwnerEntryPopup,
+  scheduleOwnerEntryPlanPopup,
+  transitionOwnerEntryPopup,
+} from '../../utils/ownerEntryPopups'
 
 const workerColumns = 'id,shop_id,name,mobile,monthly_salary,per_day_rate,piece_rate,is_active,created_at,updated_at'
 const listPageSize = 8
@@ -186,6 +195,11 @@ export default function OwnerDashboard() {
   const [payrollPage, setPayrollPage] = useState(1)
   const [dashboardPopup, setDashboardPopup] = useState(null)
   const [dashboardPopupPage, setDashboardPopupPage] = useState(1)
+  const [entryPopupOverride, setEntryPopupOverride] = useState(undefined)
+  const [entryPopupOverrideDismissedOn, setEntryPopupOverrideDismissedOn] = useState(null)
+  const [preferredPlanTier, setPreferredPlanTier] = useState(ownerShop?.account_type || 'shop')
+  const [openPaymentFormRequest, setOpenPaymentFormRequest] = useState(0)
+  const [dismissedExpiredPopupKey, setDismissedExpiredPopupKey] = useState(null)
   const [confirmRequest, setConfirmRequest] = useState(null)
   const [dashboardRecentPage, setDashboardRecentPage] = useState(1)
   const [selectedWorker, setSelectedWorker] = useState(null)
@@ -381,6 +395,13 @@ export default function OwnerDashboard() {
       window.removeEventListener('focus', refreshOnFocus)
     }
   }, [ownerShop?.id, selectedMonth, refreshBilling])
+
+  useEffect(() => {
+    if (entryPopupOverride !== 'founding-handoff') return undefined
+    return scheduleOwnerEntryPlanPopup(() => {
+      setEntryPopupOverride((current) => transitionOwnerEntryPopup(current, 'handoff-complete'))
+    })
+  }, [entryPopupOverride])
 
   useEffect(() => {
     let active = true
@@ -1370,6 +1391,75 @@ export default function OwnerDashboard() {
     payouts: `Salary payouts · ${monthLabel}`,
   }
 
+  const reminderDismissalKey = ownerShop?.id ? getExpiryReminderDismissalKey(ownerShop.id, today) : ''
+  const foundingDismissalKey = ownerShop?.id ? getFoundingSequenceDismissalKey(ownerShop.id) : ''
+  const autoEntryPopup = !billingLoading && billingState && ownerShop?.id
+    ? getOwnerEntryPopup(billingState, {
+      expiryReminderDismissed: localStorage.getItem(reminderDismissalKey) === '1',
+      foundingSequenceDismissed: sessionStorage.getItem(foundingDismissalKey) === '1',
+    })
+    : null
+  const expiredPopupKey = `${billingState?.current_period_end || ''}:${billingState?.trial_ends_at || ''}`
+  const entryPopup = resolveOwnerEntryPopup(billingState, {
+    autoPopup: autoEntryPopup,
+    override: entryPopupOverride === null && entryPopupOverrideDismissedOn !== today
+      ? undefined
+      : entryPopupOverride,
+    dashboardEntry: tab === 'dashboard',
+    expiredDismissed: dismissedExpiredPopupKey === expiredPopupKey,
+  })
+
+  function dismissEntryPopup() {
+    if (entryPopup === 'expiry-reminder') {
+      localStorage.setItem(getExpiryReminderDismissalKey(ownerShop.id, today), '1')
+    }
+    if (entryPopup === 'founding-poster' || entryPopup === 'founding-plan') {
+      sessionStorage.setItem(getFoundingSequenceDismissalKey(ownerShop.id), '1')
+      setEntryPopupOverrideDismissedOn(today)
+      setEntryPopupOverride((current) => transitionOwnerEntryPopup(current ?? entryPopup, 'dismiss'))
+      return
+    }
+    if (entryPopup === 'expired') setDismissedExpiredPopupKey(expiredPopupKey)
+    if (entryPopup === 'founding-handoff') return
+    setEntryPopupOverrideDismissedOn(today)
+    setEntryPopupOverride(null)
+  }
+
+  function continueToSubscription() {
+    if (entryPopup === 'expiry-reminder') {
+      localStorage.setItem(getExpiryReminderDismissalKey(ownerShop.id, today), '1')
+    }
+    setEntryPopupOverrideDismissedOn(today)
+    setEntryPopupOverride(null)
+    setTab('subscription')
+  }
+
+  function continueToPaymentForm() {
+    setDismissedExpiredPopupKey(expiredPopupKey)
+    setEntryPopupOverrideDismissedOn(today)
+    setEntryPopupOverride(null)
+    setOpenPaymentFormRequest((request) => request + 1)
+  }
+
+  function choosePopupPlan(planTier) {
+    sessionStorage.setItem(getFoundingSequenceDismissalKey(ownerShop.id), '1')
+    setPreferredPlanTier(planTier)
+    setEntryPopupOverrideDismissedOn(today)
+    setEntryPopupOverride((current) => transitionOwnerEntryPopup(current ?? entryPopup, 'select-plan'))
+    setTab('subscription')
+  }
+
+  const entryPopupModal = (
+    <OwnerBillingEntryModal
+      type={entryPopup}
+      state={billingState}
+      onClose={dismissEntryPopup}
+      onContinue={entryPopup === 'expired' ? continueToPaymentForm : continueToSubscription}
+      onPosterCancel={() => setEntryPopupOverride((current) => transitionOwnerEntryPopup(current ?? entryPopup, 'cancel'))}
+      onChoosePlan={choosePopupPlan}
+    />
+  )
+
   if (billingLoading) {
     return <LoadingScreen title="Checking your subscription" description="Verifying workspace access and billing status." />
   }
@@ -1391,13 +1481,19 @@ export default function OwnerDashboard() {
 
   if (billingState.blocked || billingState.billing_only) {
     return (
-      <OwnerBilling
-        state={billingState}
-        shopId={ownerShop.id}
-        onRefresh={() => refreshBilling()}
-        onLogout={logout}
-        mode="page"
-      />
+      <>
+        <OwnerBilling
+          key={openPaymentFormRequest}
+          state={billingState}
+          shopId={ownerShop.id}
+          onRefresh={() => refreshBilling()}
+          onLogout={logout}
+          mode="page"
+          preferredPlanTier={preferredPlanTier}
+          openPaymentFormRequest={openPaymentFormRequest}
+        />
+        {entryPopupModal}
+      </>
     )
   }
 
@@ -2064,11 +2160,14 @@ export default function OwnerDashboard() {
 
             {tab === 'subscription' && (
               <OwnerBilling
+                key={openPaymentFormRequest}
                 state={billingState}
                 shopId={ownerShop.id}
                 onRefresh={() => refreshBilling()}
                 onLogout={logout}
                 mode="page"
+                preferredPlanTier={preferredPlanTier}
+                openPaymentFormRequest={openPaymentFormRequest}
               />
             )}
 
@@ -2169,6 +2268,7 @@ export default function OwnerDashboard() {
           </div>
         </div>
       )}
+      {entryPopupModal}
       </div>
       <nav className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 bg-white/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur lg:hidden" aria-label="Mobile navigation">
         <span

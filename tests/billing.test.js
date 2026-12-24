@@ -12,6 +12,7 @@ import {
 const migrationUrl = new URL('../supabase/migrations/202612230002_assisted_billing_lifecycle.sql', import.meta.url)
 const selectablePlansMigrationUrl = new URL('../supabase/migrations/202612240001_selectable_billing_plans.sql', import.meta.url)
 const billingTermsMigrationUrl = new URL('../supabase/migrations/202612240002_billing_terms_and_server_pricing.sql', import.meta.url)
+const ownerBillingUrl = new URL('../src/features/auth/OwnerBilling.jsx', import.meta.url)
 
 test('the 10-day trial is allowed through its exact end timestamp, then expires', () => {
   const end = new Date('2026-12-11T00:00:00.000Z')
@@ -142,6 +143,28 @@ test('all 18 cohort and plan prices match the requested fixed server schedule', 
   ]
 
   assert.deepEqual(rows, expected)
+})
+
+test('billing period selector uses the shared select and updates from server quotes', async () => {
+  const ownerBilling = await readFile(ownerBillingUrl, 'utf8')
+  const plan = {
+    account_type: 'shop',
+    term_prices: [
+      { cohort_type: 'founding', billing_term_months: 1, quoted_amount: 499 },
+      { cohort_type: 'founding', billing_term_months: 6, quoted_amount: 2745 },
+      { cohort_type: 'founding', billing_term_months: 12, quoted_amount: 5489 },
+      { cohort_type: 'standard', billing_term_months: 1, quoted_amount: 699 },
+      { cohort_type: 'standard', billing_term_months: 6, quoted_amount: 3775 },
+      { cohort_type: 'standard', billing_term_months: 12, quoted_amount: 7130 },
+    ],
+  }
+
+  assert.match(ownerBilling, /<SelectField className="field-input" aria-label="Billing period"/)
+  assert.match(ownerBilling, /setBillingTerm\(Number\(event\.target\.value\)\)/)
+  assert.match(ownerBilling, /getBillingPlanQuote\(state\.offers, cohortType, plan\.account_type, billingTerm\)/)
+  for (const option of ['1 Month', '6 Months', '12 Months']) assert.ok(ownerBilling.includes(option))
+  assert.deepEqual([1, 6, 12].map((term) => getBillingPlanQuote([plan], 'founding', 'shop', term)?.quoted_amount), [499, 2745, 5489])
+  assert.deepEqual([1, 6, 12].map((term) => getBillingPlanQuote([plan], 'standard', 'shop', term)?.quoted_amount), [699, 3775, 7130])
 })
 
 test('server locks founding claims at ten and validates approval quotes before activation', async () => {
