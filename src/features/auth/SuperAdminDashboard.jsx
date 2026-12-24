@@ -9,7 +9,12 @@ import SuperAdminBilling from './SuperAdminBilling'
 import StatusModal from '../../components/ui/StatusModal'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import { paginateItems } from '../../utils/listFilters'
-import { filterWorkspaces, getWorkspaceMetricRows, getWorkspaceMetrics } from '../../utils/superAdminDashboard'
+import {
+  filterSuperAdminAuditEntries,
+  filterWorkspaces,
+  getWorkspaceMetricRows,
+  getWorkspaceMetrics,
+} from '../../utils/superAdminDashboard'
 
 const listPageSize = 10
 
@@ -193,6 +198,8 @@ export default function SuperAdminDashboard() {
   const [auditEntries, setAuditEntries] = useState([])
   const [auditLoading, setAuditLoading] = useState(isSupabaseConfigured)
   const [auditError, setAuditError] = useState('')
+  const [auditSearch, setAuditSearch] = useState('')
+  const [auditFilter, setAuditFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [workspacePage, setWorkspacePage] = useState(1)
@@ -265,9 +272,13 @@ export default function SuperAdminDashboard() {
     () => paginateItems(filteredWorkspaces, workspacePage, listPageSize),
     [filteredWorkspaces, workspacePage],
   )
+  const filteredAuditEntries = useMemo(
+    () => filterSuperAdminAuditEntries(auditEntries, auditSearch, auditFilter),
+    [auditEntries, auditSearch, auditFilter],
+  )
   const pagedAuditEntries = useMemo(
-    () => paginateItems(auditEntries, auditPage, listPageSize),
-    [auditEntries, auditPage],
+    () => paginateItems(filteredAuditEntries, auditPage, listPageSize),
+    [filteredAuditEntries, auditPage],
   )
   const metricRows = useMemo(
     () => metricDetails ? getWorkspaceMetricRows(shops, metricDetails) : [],
@@ -644,14 +655,36 @@ export default function SuperAdminDashboard() {
 
           {section === 'activity' && (
             <section className="rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-5">
-              <div className="mb-5 flex items-center justify-between gap-3">
+              <div className="mb-5 flex flex-col gap-3">
                 <div>
                   <h2 className="font-heading text-lg font-bold text-obsidian">Workspace status history</h2>
-                  <p className="mt-1 text-sm text-slate-500">Latest 100 status and trial changes</p>
+                  <p className="mt-1 text-sm text-slate-500">Search and filter the latest 100 status and trial changes.</p>
                 </div>
-                <button type="button" className="btn-secondary min-h-10 px-4" onClick={() => refreshAudit(100)} disabled={auditLoading}>
-                  {auditLoading ? 'Refreshing…' : 'Refresh'}
-                </button>
+                <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+                  <input
+                    className="field-input min-h-10"
+                    aria-label="Search audit history"
+                    placeholder="Search workspace, status, or admin"
+                    value={auditSearch}
+                    onChange={(event) => { setAuditSearch(event.target.value); setAuditPage(1) }}
+                  />
+                  <select
+                    className="field-input min-h-10"
+                    aria-label="Filter audit history"
+                    value={auditFilter}
+                    onChange={(event) => { setAuditFilter(event.target.value); setAuditPage(1) }}
+                  >
+                    <option value="all">All changes</option>
+                    <option value="status">Access changes</option>
+                    <option value="trial">Trial changes</option>
+                  </select>
+                  <button type="button" className="btn-secondary min-h-10 px-4" onClick={() => refreshAudit(100)} disabled={auditLoading}>
+                    {auditLoading ? 'Refreshing…' : 'Refresh'}
+                  </button>
+                </div>
+                {!auditLoading && !auditError && (
+                  <p className="text-xs text-slate-500">Showing {filteredAuditEntries.length} of {auditEntries.length} loaded events.</p>
+                )}
               </div>
               {auditLoading ? (
                 <p className="py-12 text-center text-sm text-slate-500">Loading audit history…</p>
@@ -663,15 +696,17 @@ export default function SuperAdminDashboard() {
                     Verify migration 202612230001_super_admin_audit_log.sql was applied to this Supabase project. If the function exists, run <code>NOTIFY pgrst, 'reload schema';</code> in the Supabase SQL Editor, then refresh.
                   </p>
                 </div>
-              ) : auditEntries.length ? (
+              ) : filteredAuditEntries.length ? (
                 <>
                   <div className="space-y-3">
                     {pagedAuditEntries.map((entry) => <AuditEntry key={entry.id} entry={entry} />)}
                   </div>
-                  {auditEntries.length > listPageSize && (
-                    <ListPagination page={auditPage} pageSize={listPageSize} total={auditEntries.length} onPageChange={setAuditPage} label="audit entries" />
+                  {filteredAuditEntries.length > listPageSize && (
+                    <ListPagination page={auditPage} pageSize={listPageSize} total={filteredAuditEntries.length} onPageChange={setAuditPage} label="audit entries" />
                   )}
                 </>
+              ) : auditEntries.length ? (
+                <p className="rounded-control bg-slate-50 p-6 text-center text-sm text-slate-500">No audit entries match this search or filter.</p>
               ) : (
                 <p className="rounded-control bg-slate-50 p-6 text-center text-sm text-slate-500">No changes have been recorded yet.</p>
               )}

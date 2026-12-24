@@ -2,7 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { filterWorkspaces, getWorkspaceMetricRows, getWorkspaceMetrics } from '../src/utils/superAdminDashboard.js'
+import {
+  filterSuperAdminAuditEntries,
+  filterWorkspaces,
+  getWorkspaceMetricRows,
+  getWorkspaceMetrics,
+} from '../src/utils/superAdminDashboard.js'
 
 const now = new Date('2026-12-23T12:00:00.000Z')
 const shops = [
@@ -38,6 +43,18 @@ test('overview metric details return matching workspace-level rows', () => {
   assert.deepEqual(getWorkspaceMetricRows(shops, 'workers', now).map((shop) => shop.id), ['one', 'two', 'three'])
   assert.deepEqual(getWorkspaceMetricRows(shops, 'newThisWeek', now).map((shop) => shop.id), ['one'])
   assert.deepEqual(getWorkspaceMetricRows(shops, 'workspaces', now).map((shop) => shop.id), ['one', 'two', 'three'])
+})
+
+test('platform audit search and change filters compose across status and trial events', () => {
+  const entries = [
+    { shop_name: 'North Tailors', actor_user_id: 'admin-a', details: { old_status: 'trial', new_status: 'suspended' } },
+    { shop_name: 'City Foods', actor_user_id: 'admin-b', details: { old_trial_ends_at: '2026-12-20', new_trial_ends_at: '2026-12-30' } },
+  ]
+
+  assert.deepEqual(filterSuperAdminAuditEntries(entries, '', 'status'), [entries[0]])
+  assert.deepEqual(filterSuperAdminAuditEntries(entries, 'admin-b', 'trial'), [entries[1]])
+  assert.deepEqual(filterSuperAdminAuditEntries(entries, 'north', 'all'), [entries[0]])
+  assert.deepEqual(filterSuperAdminAuditEntries(entries, 'missing', 'all'), [])
 })
 
 test('workspace audit migration records changes and limits access to AAL2 Super Admins', () => {

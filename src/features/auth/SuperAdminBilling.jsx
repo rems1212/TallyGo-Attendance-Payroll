@@ -3,6 +3,11 @@ import Icon from '../../components/ui/Icon'
 import ListPagination from '../../components/ui/ListPagination'
 import { supabase } from '../../lib/supabase'
 import { getFunctionErrorMessage } from '../../utils/functionError'
+import {
+  filterBillingAuditEntries,
+  getBillingSetupStatus,
+  hasBillingConfigChanges,
+} from '../../utils/superAdminBilling'
 
 const pageSize = 10
 const initialConfig = {
@@ -126,10 +131,13 @@ export default function SuperAdminBilling() {
   const [config, setConfig] = useState(initialConfig)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [lastUpdated, setLastUpdated] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
+  const [auditSearch, setAuditSearch] = useState('')
+  const [auditFilter, setAuditFilter] = useState('all')
   const [organizationPage, setOrganizationPage] = useState(1)
   const [paymentPage, setPaymentPage] = useState(1)
   const [auditPage, setAuditPage] = useState(1)
@@ -162,6 +170,7 @@ export default function SuperAdminBilling() {
       const nextCatalog = catalogResult.data || null
       setCatalog(nextCatalog)
       setConfig(getEditableConfig(nextCatalog))
+      setLastUpdated(new Date())
     } catch (caughtError) {
       setError(caughtError?.message || 'Unable to load billing controls.')
     } finally {
@@ -210,9 +219,13 @@ export default function SuperAdminBilling() {
     () => payments.slice((paymentPage - 1) * pageSize, paymentPage * pageSize),
     [payments, paymentPage],
   )
+  const filteredAuditEntries = useMemo(
+    () => filterBillingAuditEntries(auditEntries, auditSearch, auditFilter),
+    [auditEntries, auditSearch, auditFilter],
+  )
   const pagedAudit = useMemo(
-    () => auditEntries.slice((auditPage - 1) * pageSize, auditPage * pageSize),
-    [auditEntries, auditPage],
+    () => filteredAuditEntries.slice((auditPage - 1) * pageSize, auditPage * pageSize),
+    [filteredAuditEntries, auditPage],
   )
 
   async function invokeRpc(name, args, successMessage) {
@@ -238,8 +251,8 @@ export default function SuperAdminBilling() {
     const result = await invokeRpc('update_billing_offer_config', {
       p_config: {
         founding_slots_total: 10,
-        payment_instructions: config.payment_instructions,
-        support_contact: config.support_contact,
+        payment_instructions: config.payment_instructions.trim(),
+        support_contact: config.support_contact.trim(),
       },
     }, 'Billing offer settings saved.')
     if (result) setAuditPage(1)
@@ -334,31 +347,17 @@ export default function SuperAdminBilling() {
     if (result) setLifecycleAction(null)
   }
 
-  async function retryDeletion(job) {
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      const { data, error: invokeError } = await supabase.functions.invoke('billing-delete-organization', {
-        body: {
-          organization_id: job.organization_id,
-          organization_name: job.organization_name,
-        },
-      })
-      if (invokeError) {
-        throw new Error(await getFunctionErrorMessage(invokeError, 'Cleanup retry failed.'))
-      }
-      if (!data?.ok || !data?.completed) throw new Error(data?.error || 'The deletion function did not confirm completion.')
-      setNotice(`${job.organization_name} cleanup completed.`)
-      await refreshData()
-    } catch (caughtError) {
-      setError(caughtError?.message || 'Cleanup retry failed.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   const remainingSlots = catalog ? Math.max(0, catalog.founding_slots_total - catalog.founding_slots_claimed) : 0
+  const savedConfig = getEditableConfig(catalog)
+  const configChanged = hasBillingConfigChanges(config, savedConfig)
+  const setupStatus = getBillingSetupStatus(config)
+  const billingSections = [
+    { id: 'billing-setup', label: 'Pricing & setup' },
+    { id: 'billing-workspaces', label: `Workspaces (${filteredOrganizations.length})` },
+    { id: 'billing-queue', label: `UTR queue (${payments.length})` },
+    ...(deletionJobs.length ? [{ id: 'billing-deletions', label: `Deletion jobs (${deletionJobs.length})` }] : []),
+    { id: 'billing-audit', label: `Billing audit (${filteredAuditEntries.length})` },
+  ]
 
   return (
     <div className="space-y-6">
@@ -370,17 +369,53 @@ export default function SuperAdminBilling() {
         </div>
       )}
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+      <nav className="sticky top-16 z-20 -mx-3 flex gap-2 overflow-x-auto bg-canvas/95 px-3 py-2 backdrop-blur sm:-mx-6 sm:px-6 xl:-mx-8 xl:px-8" aria-label="Billing sections">
+        {billingSections.map((section) => (
+          <button
+            type="button"
+            className="min-h-10 shrink-0 rounded-full border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            key={section.id}
+            onClick={() => document.getElementById(section.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          >
+            {section.label}
+          </button>
+        ))}
+      </nav>
+
+      <section id="billing-setup" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
+          <div className="min-w-0">
             <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-blue-700">Billing configuration</p>
             <h2 className="mt-1 text-lg font-extrabold text-obsidian">Server-backed pricing &amp; payment instructions</h2>
-            <p className="mt-1 text-sm text-slate-600">First 10 approved subscriptions use the founding price cohort. {remainingSlots} founding slots remain; {catalog?.founding_slots_claimed ?? 0} claimed.</p>
+            <p className="mt-1 text-sm text-slate-600">First 10 approved subscriptions use the founding price cohort.</p>
           </div>
-          <button type="button" className="btn-secondary min-h-10 px-4" disabled={loading || busy} onClick={() => void refreshData()}>
-            Refresh billing
-          </button>
+          <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
+            {catalog && (
+              <span className={`rounded-full border px-3 py-1 text-xs font-bold ${remainingSlots === 0 ? 'border-slate-200 bg-slate-100 text-slate-700' : remainingSlots <= 2 ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
+                {remainingSlots === 0 ? 'Founding slots full' : `${remainingSlots} founding slot${remainingSlots === 1 ? '' : 's'} remaining`}
+              </span>
+            )}
+            <button type="button" className="btn-secondary min-h-10 px-4" disabled={loading || busy || configChanged} onClick={() => void refreshData()} title={configChanged ? 'Save or discard the draft before refreshing.' : undefined}>
+              {loading ? 'Refreshing…' : 'Refresh billing'}
+            </button>
+          </div>
         </div>
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+          {catalog
+            ? <span>{Number(catalog.founding_slots_claimed) || 0} of 10 approved slots claimed</span>
+            : <span>{loading ? 'Checking founding-slot availability…' : 'Founding-slot availability is unavailable.'}</span>}
+          {lastUpdated && <span>Last refreshed {formatDate(lastUpdated, true)}</span>}
+          {configChanged && <span className="font-bold text-amber-700">Unsaved changes</span>}
+        </div>
+        {catalog && remainingSlots === 0 ? (
+          <p className="mt-3 rounded-control border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700" role="status">
+            All founding slots are claimed. New eligible submissions use Standard pricing.
+          </p>
+        ) : catalog && remainingSlots <= 2 && (
+          <p className="mt-3 rounded-control border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+            Only {remainingSlots} founding slot{remainingSlots === 1 ? '' : 's'} remain. The server verifies availability when a payment is approved.
+          </p>
+        )}
 
         <div className="mt-5 grid gap-4 md:grid-cols-3">
           {(catalog?.plans || []).map((plan) => (
@@ -405,23 +440,57 @@ export default function SuperAdminBilling() {
           {!catalog?.plans?.length && <p className="text-sm text-slate-500">Loading server price schedule…</p>}
         </div>
 
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <FormField label="Support contact" hint="Shown to owners in billing and blocked-account notices.">
-            <input className="input min-h-10 w-full" maxLength={200} value={config.support_contact} onChange={(event) => setConfig((current) => ({ ...current, support_contact: event.target.value }))} />
-          </FormField>
-        </div>
-        <div className="mt-4">
-          <FormField label="UPI / bank payment instructions" hint="Public instructions only. Do not enter credentials, keys, or other secrets.">
-            <textarea className="input min-h-24 w-full resize-y py-2" maxLength={2000} value={config.payment_instructions} onChange={(event) => setConfig((current) => ({ ...current, payment_instructions: event.target.value }))} />
-          </FormField>
-        </div>
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-slate-500">Plan pricing is fixed in the server price table. Existing UTR quotes remain unchanged.</p>
-          <button type="button" className="btn-primary min-h-10 px-4" disabled={busy || loading || !catalog} onClick={() => void saveOfferConfig()}>Save billing settings</button>
+        <div className="mt-5 grid gap-5 lg:grid-cols-2">
+          <div className="space-y-4">
+            <FormField label="Support contact" hint="Shown to owners in billing and blocked-account notices. Use a public business contact only.">
+              <input className="input min-h-10 w-full" maxLength={200} value={config.support_contact} onChange={(event) => setConfig((current) => ({ ...current, support_contact: event.target.value }))} />
+            </FormField>
+            <FormField label="UPI / bank payment instructions" hint="Manual payment instructions only. Do not enter passwords, bank login details, API keys, or other secrets.">
+              <textarea className="input min-h-28 w-full resize-y py-2" maxLength={2000} value={config.payment_instructions} onChange={(event) => setConfig((current) => ({ ...current, payment_instructions: event.target.value }))} />
+            </FormField>
+            <p className="rounded-control border border-blue-100 bg-blue-50 p-3 text-xs leading-5 text-blue-900">
+              No payment gateway is connected. Owners pay using the public instructions above and submit a UTR for manual verification. Plan prices and submitted quotes remain server-authoritative.
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <button type="button" className="btn-primary min-h-10 px-4" disabled={busy || loading || !catalog || !configChanged} onClick={() => void saveOfferConfig()}>
+                {busy ? 'Saving…' : configChanged ? 'Save billing settings' : 'No changes to save'}
+              </button>
+              {configChanged && (
+                <button type="button" className="btn-secondary min-h-10 px-4" disabled={busy || loading} onClick={() => setConfig(savedConfig)}>
+                  Discard changes
+                </button>
+              )}
+            </div>
+          </div>
+
+          <aside className="rounded-xl border border-slate-200 bg-slate-50 p-4" aria-label="Owner-facing billing preview">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-bold text-obsidian">Owner-facing instructions preview{configChanged ? ' · unsaved draft' : ''}</h3>
+              <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${setupStatus.ready ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+                {setupStatus.ready ? configChanged ? 'Draft ready' : 'Manual UTR setup ready' : 'Setup incomplete'}
+              </span>
+            </div>
+            <p className="mt-2 text-xs leading-5 text-slate-600">This is plain text shown to owners; no gateway or domain integration is used.</p>
+            {setupStatus.missing.length > 0 && (
+              <p className="mt-3 text-sm font-semibold text-amber-900" role="status">
+                Still needed: {setupStatus.missing.join(' and ')}.
+              </p>
+            )}
+            <div className="mt-4 space-y-4 border-t border-slate-200 pt-4 text-sm">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Payment instructions</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-slate-800">{config.payment_instructions.trim() || 'Payment instructions are being configured.'}</p>
+              </div>
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Support contact</p>
+                <p className="mt-1 break-words text-slate-800">{config.support_contact.trim() || 'Support contact is not configured yet.'}</p>
+              </div>
+            </div>
+          </aside>
         </div>
       </section>
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section id="billing-workspaces" className="scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-100 p-5 sm:p-6">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
             <div>
@@ -493,10 +562,10 @@ export default function SuperAdminBilling() {
         )}
       </section>
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section id="billing-queue" className="scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-100 p-5 sm:p-6">
           <h2 className="text-lg font-extrabold text-obsidian">Billing queue</h2>
-          <p className="mt-1 text-sm text-slate-600">Verify UTR references and proof before approving a fixed 30-day extension.</p>
+          <p className="mt-1 text-sm text-slate-600">Verify the UTR and proof against the submitted server-validated plan, cohort, billing term, and total. Approval applies the submitted 1, 6, or 12-month term; no payment gateway is connected.</p>
         </div>
         {loading ? (
           <p className="p-8 text-center text-sm text-slate-500">Loading payment submissions…</p>
@@ -540,7 +609,7 @@ export default function SuperAdminBilling() {
       </section>
 
       {deletionJobs.length > 0 && (
-        <section className="overflow-hidden rounded-2xl border border-red-200 bg-white shadow-sm">
+        <section id="billing-deletions" className="scroll-mt-24 overflow-hidden rounded-2xl border border-red-200 bg-white shadow-sm">
           <div className="border-b border-red-100 p-5 sm:p-6">
             <h2 className="text-lg font-extrabold text-red-900">Deletion cleanup jobs</h2>
             <p className="mt-1 text-sm text-slate-600">Retry jobs remain blocked until the server confirms cleanup is complete.</p>
@@ -555,7 +624,21 @@ export default function SuperAdminBilling() {
                 </div>
                 <div className="flex items-center gap-3">
                   <StatusPill status={job.status} />
-                  <ActionButton danger disabled={busy} onClick={() => void retryDeletion(job)}>Retry cleanup</ActionButton>
+                  <ActionButton
+                    danger
+                    disabled={busy}
+                    onClick={() => {
+                      setError('')
+                      setLifecycleAction({
+                        type: 'delete-final',
+                        organization: { id: job.organization_id, shop_name: job.organization_name },
+                        name: '',
+                        reason: job.reason,
+                      })
+                    }}
+                  >
+                    Confirm cleanup…
+                  </ActionButton>
                 </div>
               </div>
             ))}
@@ -563,13 +646,40 @@ export default function SuperAdminBilling() {
         </section>
       )}
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section id="billing-audit" className="scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-100 p-5 sm:p-6">
-          <h2 className="text-lg font-extrabold text-obsidian">Billing audit</h2>
-          <p className="mt-1 text-sm text-slate-600">Recent subscription, payment, and lifecycle actions.</p>
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <h2 className="text-lg font-extrabold text-obsidian">Billing audit</h2>
+              <p className="mt-1 text-sm text-slate-600">Search and filter the latest 100 subscription, payment, and lifecycle events.</p>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:w-[min(100%,34rem)]">
+              <input
+                className="input min-h-10 w-full"
+                aria-label="Search billing audit"
+                placeholder="Search workspace, action, or admin"
+                value={auditSearch}
+                onChange={(event) => { setAuditSearch(event.target.value); setAuditPage(1) }}
+              />
+              <select
+                className="input min-h-10 w-full"
+                aria-label="Filter billing audit"
+                value={auditFilter}
+                onChange={(event) => { setAuditFilter(event.target.value); setAuditPage(1) }}
+              >
+                <option value="all">All billing events</option>
+                <option value="payments">Payments</option>
+                <option value="lifecycle">Workspace lifecycle</option>
+                <option value="configuration">Billing settings</option>
+              </select>
+            </div>
+          </div>
+          <p className="mt-3 text-xs text-slate-500">Showing {filteredAuditEntries.length} of {auditEntries.length} loaded billing events.</p>
         </div>
-        {pagedAudit.length === 0 ? (
+        {auditEntries.length === 0 ? (
           <p className="p-8 text-center text-sm text-slate-500">No billing events recorded yet.</p>
+        ) : filteredAuditEntries.length === 0 ? (
+          <p className="p-8 text-center text-sm text-slate-500">No billing events match this search or filter.</p>
         ) : (
           <div className="divide-y divide-slate-100">
             {pagedAudit.map((entry) => (
@@ -583,9 +693,9 @@ export default function SuperAdminBilling() {
             ))}
           </div>
         )}
-        {auditEntries.length > pageSize && (
+        {filteredAuditEntries.length > pageSize && (
           <div className="border-t border-slate-100 px-5 py-3">
-            <ListPagination page={auditPage} pageSize={pageSize} total={auditEntries.length} onPageChange={setAuditPage} label="audit entries" />
+            <ListPagination page={auditPage} pageSize={pageSize} total={filteredAuditEntries.length} onPageChange={setAuditPage} label="billing audit entries" />
           </div>
         )}
       </section>

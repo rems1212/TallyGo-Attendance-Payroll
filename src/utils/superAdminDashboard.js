@@ -45,3 +45,29 @@ export function filterWorkspaces(shops, query, status) {
     ].some((value) => String(value || '').toLocaleLowerCase().includes(normalizedQuery))
   })
 }
+
+export function filterSuperAdminAuditEntries(entries, query, changeType) {
+  const normalizedQuery = String(query || '').trim().toLocaleLowerCase()
+
+  return entries.filter((entry) => {
+    const details = entry.details || {}
+    const statusChanged = details.old_status !== details.new_status
+      && (details.old_status || details.new_status)
+    const trialChanged = details.old_trial_ends_at !== details.new_trial_ends_at
+      && (details.old_trial_ends_at || details.new_trial_ends_at)
+
+    if (changeType === 'status' && !statusChanged) return false
+    if (changeType === 'trial' && !trialChanged) return false
+    if (!normalizedQuery) return true
+
+    return [
+      entry.shop_name,
+      entry.actor_user_id,
+      entry.action,
+      details.old_status,
+      details.new_status,
+      details.old_trial_ends_at,
+      details.new_trial_ends_at,
+    ].some((value) => String(value || '').toLocaleLowerCase().includes(normalizedQuery))
+  })
+}
