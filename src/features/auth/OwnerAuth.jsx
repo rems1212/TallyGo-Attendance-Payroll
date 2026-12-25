@@ -77,9 +77,9 @@ export default function OwnerAuth({ mode }) {
     <main className={`owner-auth-page ${isSignup ? 'owner-auth-signup' : ''} flex min-h-screen min-w-0 items-center justify-center bg-canvas px-4 py-6 sm:py-10`}>
       <section className="w-full max-w-md min-w-0 rounded-card border border-slate-200 bg-white p-5 shadow-card sm:p-8">
         {isSignup ? (
-          <div className="owner-auth-signup-logo mb-6 flex justify-start"><CodexLogo compact /></div>
+          <div className="owner-auth-signup-logo mb-6 flex h-10 justify-center"><CodexLogo compact /></div>
         ) : (
-          <div className="mb-6"><CodexLogo compact /></div>
+          <div className="mb-6 flex h-10 justify-center"><CodexLogo compact /></div>
         )}
         <h1 className="sr-only">
           {isSignup ? 'Create owner workspace' : 'Owner login'}

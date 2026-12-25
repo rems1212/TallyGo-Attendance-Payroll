@@ -92,8 +92,8 @@ export default function SuperAdminAuth() {
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-canvas px-4 py-10">
-      <section className="w-full max-w-md rounded-card border border-slate-200 bg-white p-6 shadow-card sm:p-8">
-        <div className="mb-6"><CodexLogo compact /></div>
+      <section className="w-full max-w-md rounded-card border border-slate-200 bg-white p-5 shadow-card sm:p-8">
+        <div className="mb-6 flex h-10 justify-center"><CodexLogo compact /></div>
         <h1 className="font-heading text-[22px] font-bold text-obsidian">Super Admin login</h1>
         <p className="mt-2 text-sm text-slate-600">Sign in with an explicitly authorized administrator account.</p>
         {mfaFactor ? (

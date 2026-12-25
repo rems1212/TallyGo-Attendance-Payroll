@@ -30,18 +30,29 @@ export default defineConfig(({ mode }) => {
       react(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon-192.png', 'icon-512.png', 'codex-logo.png', 'codex-logo.svg', 'payment-qr.jpeg'],
+        includeAssets: [
+          'favicon.ico',
+          'favicon.png',
+          'apple-touch-icon.png',
+          'icon-192.png',
+          'icon-512.png',
+          'icon-512-maskable.png',
+          'codex-logo.png',
+          'codex-logo.svg',
+          'payment-qr.jpeg'
+        ],
         manifest: {
           name: 'TallyGo - Attendance & Payroll',
           short_name: 'TallyGo',
           description: 'Smart staff attendance, geofence selfie and auto-payroll',
-          theme_color: '#0B0D12',
-          background_color: '#F4F6FA',
+          theme_color: '#ffffff',
+          background_color: '#ffffff',
           display: 'standalone',
           start_url: base,
           icons: [
-            { src: `${base}icon-192.png`, sizes: '192x192', type: 'image/png' },
-            { src: `${base}icon-512.png`, sizes: '512x512', type: 'image/png' }
+            { src: `${base}icon-192.png`, sizes: '192x192', type: 'image/png', purpose: 'any' },
+            { src: `${base}icon-512.png`, sizes: '512x512', type: 'image/png', purpose: 'any' },
+            { src: `${base}icon-512-maskable.png`, sizes: '512x512', type: 'image/png', purpose: 'maskable' }
           ]
         },
         workbox: {
