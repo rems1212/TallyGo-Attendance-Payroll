@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Icon from '../../components/ui/Icon'
 import ListPagination from '../../components/ui/ListPagination'
+import SelectField from '../../components/ui/SelectField'
 import { supabase } from '../../lib/supabase'
 import { getFunctionErrorMessage } from '../../utils/functionError'
 import {
@@ -140,6 +141,7 @@ export default function SuperAdminBilling() {
   const [auditFilter, setAuditFilter] = useState('all')
   const [organizationPage, setOrganizationPage] = useState(1)
   const [paymentPage, setPaymentPage] = useState(1)
+  const [deletionPage, setDeletionPage] = useState(1)
   const [auditPage, setAuditPage] = useState(1)
   const [review, setReview] = useState(null)
   const [lifecycleAction, setLifecycleAction] = useState(null)
@@ -166,6 +168,7 @@ export default function SuperAdminBilling() {
       })) : [])
       setPayments(Array.isArray(paymentsResult.data) ? paymentsResult.data : [])
       setDeletionJobs(Array.isArray(jobsResult.data) ? jobsResult.data : [])
+      setDeletionPage(1)
       setAuditEntries(Array.isArray(auditResult.data) ? auditResult.data : [])
       const nextCatalog = catalogResult.data || null
       setCatalog(nextCatalog)
@@ -218,6 +221,10 @@ export default function SuperAdminBilling() {
   const pagedPayments = useMemo(
     () => payments.slice((paymentPage - 1) * pageSize, paymentPage * pageSize),
     [payments, paymentPage],
+  )
+  const pagedDeletionJobs = useMemo(
+    () => deletionJobs.slice((deletionPage - 1) * pageSize, deletionPage * pageSize),
+    [deletionJobs, deletionPage],
   )
   const filteredAuditEntries = useMemo(
     () => filterBillingAuditEntries(auditEntries, auditSearch, auditFilter),
@@ -395,7 +402,7 @@ export default function SuperAdminBilling() {
                 {remainingSlots === 0 ? 'Founding slots full' : `${remainingSlots} founding slot${remainingSlots === 1 ? '' : 's'} remaining`}
               </span>
             )}
-            <button type="button" className="btn-secondary min-h-10 px-4" disabled={loading || busy || configChanged} onClick={() => void refreshData()} title={configChanged ? 'Save or discard the draft before refreshing.' : undefined}>
+            <button type="button" className="btn-secondary h-9 min-h-9 px-3 text-sm" disabled={loading || busy || configChanged} onClick={() => void refreshData()} title={configChanged ? 'Save or discard the draft before refreshing.' : undefined}>
               {loading ? 'Refreshing…' : 'Refresh billing'}
             </button>
           </div>
@@ -499,7 +506,7 @@ export default function SuperAdminBilling() {
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               <input className="input min-h-10 w-full sm:min-w-56" aria-label="Search workspaces" placeholder="Search name or ID" value={search} onChange={(event) => { setSearch(event.target.value); setOrganizationPage(1) }} />
-              <select className="input min-h-10 w-full" aria-label="Filter workspaces" value={filter} onChange={(event) => { setFilter(event.target.value); setOrganizationPage(1) }}>
+              <SelectField className="field-input mt-0 min-h-10 w-full" aria-label="Filter workspaces" value={filter} onChange={(event) => { setFilter(event.target.value); setOrganizationPage(1) }}>
                 <option value="all">All workspaces</option>
                 <option value="trial">Trial</option>
                 <option value="expiring">Expiring in 3 days</option>
@@ -507,7 +514,7 @@ export default function SuperAdminBilling() {
                 <option value="active">Active</option>
                 <option value="suspended">Suspended</option>
                 <option value="founding">Founding offer</option>
-              </select>
+              </SelectField>
             </div>
           </div>
         </div>
@@ -587,6 +594,15 @@ export default function SuperAdminBilling() {
                 <div>
                   <p className="text-xl font-extrabold text-obsidian">{formatCurrency(payment.quoted_amount)}</p>
                   <p className="text-xs text-slate-500">Total payable</p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Plan {formatCurrency(payment.term_amount)} + missed-period {formatCurrency(payment.catchup_amount)}
+                  </p>
+                  {Number(payment.overdue_days) > 0 && (
+                    <p className="text-xs text-slate-500">{payment.overdue_days} overdue days</p>
+                  )}
+                  {payment.valid_until_preview && (
+                    <p className="mt-1 text-xs text-slate-500">Estimated valid until {formatDate(payment.valid_until_preview)}</p>
+                  )}
                   {Number(payment.discount_amount) > 0 && <p className="mt-1 text-xs font-semibold text-emerald-700">Saved {formatCurrency(payment.discount_amount)}</p>}
                 </div>
                 {(payment.status || 'pending') === 'pending' ? (
@@ -615,7 +631,7 @@ export default function SuperAdminBilling() {
             <p className="mt-1 text-sm text-slate-600">Retry jobs remain blocked until the server confirms cleanup is complete.</p>
           </div>
           <div className="divide-y divide-slate-100">
-            {deletionJobs.map((job) => (
+            {pagedDeletionJobs.map((job) => (
               <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between" key={job.organization_id}>
                 <div className="min-w-0">
                   <p className="font-bold text-obsidian">{job.organization_name}</p>
@@ -643,6 +659,11 @@ export default function SuperAdminBilling() {
               </div>
             ))}
           </div>
+          {deletionJobs.length > pageSize && (
+            <div className="border-t border-slate-100 px-5 py-3">
+              <ListPagination page={deletionPage} pageSize={pageSize} total={deletionJobs.length} onPageChange={setDeletionPage} label="deletion jobs" />
+            </div>
+          )}
         </section>
       )}
 
@@ -655,13 +676,13 @@ export default function SuperAdminBilling() {
             </div>
             <div className="grid gap-2 sm:grid-cols-2 lg:w-[min(100%,34rem)]">
               <input
-                className="input min-h-10 w-full"
+                className="field-input mt-0 min-h-10 w-full"
                 aria-label="Search billing audit"
                 placeholder="Search workspace, action, or admin"
                 value={auditSearch}
                 onChange={(event) => { setAuditSearch(event.target.value); setAuditPage(1) }}
               />
-              <select
+              <SelectField
                 className="input min-h-10 w-full"
                 aria-label="Filter billing audit"
                 value={auditFilter}
@@ -671,7 +692,7 @@ export default function SuperAdminBilling() {
                 <option value="payments">Payments</option>
                 <option value="lifecycle">Workspace lifecycle</option>
                 <option value="configuration">Billing settings</option>
-              </select>
+              </SelectField>
             </div>
           </div>
           <p className="mt-3 text-xs text-slate-500">Showing {filteredAuditEntries.length} of {auditEntries.length} loaded billing events.</p>
@@ -714,6 +735,19 @@ export default function SuperAdminBilling() {
               ? `Confirm ${formatCurrency(review.payment.quoted_amount)} for ${review.payment.organization_name}. This activates the server-validated ${review.payment.cohort_type || 'standard'} rate for ${review.payment.billing_term_months || 1} month${Number(review.payment.billing_term_months) === 1 ? '' : 's'}.`
               : `Reject the submitted UTR for ${review.payment.organization_name}. Add a clear reason so the owner can correct it.`}
           </p>
+          {review.decision === 'approved' && (
+            <div className="rounded-control bg-slate-50 p-3 text-sm text-slate-700">
+              <p>Plan charge: <strong>{formatCurrency(review.payment.term_amount)}</strong></p>
+              <p className="mt-1">
+                Missed-period charge: <strong>{formatCurrency(review.payment.catchup_amount)}</strong>
+                {Number(review.payment.overdue_days) > 0 ? ` · ${review.payment.overdue_days} days overdue` : ''}
+              </p>
+              {review.payment.valid_until_preview && (
+                <p className="mt-1">Estimated valid until: <strong>{formatDate(review.payment.valid_until_preview)}</strong></p>
+              )}
+              <p className="mt-2 font-bold">Total submitted: {formatCurrency(review.payment.quoted_amount)}</p>
+            </div>
+          )}
           <FormField label={review.decision === 'approved' ? 'Admin note (optional)' : 'Rejection reason'}>
             <textarea className="input min-h-20 w-full resize-y py-2" maxLength={500} value={review.note} onChange={(event) => setReview((current) => ({ ...current, note: event.target.value }))} />
           </FormField>

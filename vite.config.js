@@ -30,7 +30,7 @@ export default defineConfig(({ mode }) => {
       react(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon-192.png', 'icon-512.png', 'codex-logo.png', 'codex-logo.svg'],
+        includeAssets: ['icon-192.png', 'icon-512.png', 'codex-logo.png', 'codex-logo.svg', 'payment-qr.jpeg'],
         manifest: {
           name: 'TallyGo - Attendance & Payroll',
           short_name: 'TallyGo',

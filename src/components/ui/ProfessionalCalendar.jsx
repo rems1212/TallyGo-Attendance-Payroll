@@ -52,9 +52,7 @@ function usePopoverPlacement(open, rootRef, popoverRef, setOpen) {
         setOpen(false)
         return
       }
-      const popoverHeight = popoverRef.current.classList.contains('date-time-popover')
-        ? popoverRef.current.scrollHeight
-        : popoverRef.current.getBoundingClientRect().height
+      const popoverHeight = popoverRef.current.scrollHeight
       const popoverWidth = popoverRef.current.getBoundingClientRect().width
       const spaceBelow = Math.max(0, boundaryBottom - rootBounds.bottom - 8)
       const spaceAbove = Math.max(0, rootBounds.top - boundaryTop - 8)
@@ -119,7 +117,7 @@ export function MonthPicker({ value, max, min, onChange, label = 'Month', classN
   return (
     <div ref={rootRef} className={`relative ${className}`}>
       {label && <span className="field-label mb-2">{label}</span>}
-      <button type="button" className="field-input flex items-center justify-between gap-2 text-left" onClick={() => setOpen((current) => !current)} aria-expanded={open}>
+      <button type="button" className="field-input flex items-center justify-between gap-2 text-left" onClick={() => setOpen((current) => !current)} aria-label={label ? `${label}: ${monthLabel(value)}` : monthLabel(value)} aria-expanded={open}>
         <span className="min-w-0 truncate">{monthLabel(value)}</span><Icon name="calendar" size={18} className="shrink-0" />
       </button>
       {open && (
@@ -176,17 +174,17 @@ export function DatePicker({ value, max, min, onChange, label = 'Date', classNam
   return (
     <div ref={rootRef} className={`relative ${className}`}>
       {label && <span className="field-label mb-2">{label}</span>}
-      <button type="button" className="field-input flex items-center justify-between gap-2 text-left" onClick={() => setOpen((current) => !current)} aria-expanded={open}>
+      <button type="button" className="field-input flex items-center justify-between gap-2 text-left" onClick={() => setOpen((current) => !current)} aria-label={label ? `${label}: ${dateLabel(value)}` : dateLabel(value)} aria-expanded={open}>
         <span className="min-w-0 truncate">{dateLabel(value)}</span><Icon name="calendar" size={18} className="shrink-0" />
       </button>
       {open && (
         <div ref={popoverRef} style={{ '--calendar-popover-gap': `${popoverGap}px`, '--calendar-horizontal-offset': `${horizontalOffset}px`, '--calendar-max-height': `${popoverMaxHeight}px` }} className={`calendar-popover rounded-card border border-slate-200 bg-white p-3 shadow-2xl sm:p-4 ${openAbove ? 'calendar-popover-above' : ''}`}>
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-2 flex items-center justify-between">
             <button type="button" className="grid h-9 w-9 place-items-center rounded-full hover:bg-slate-100" onClick={() => changeMonth(-1)} aria-label="Previous month">‹</button>
             <strong className="text-sm text-obsidian">{new Date(year, month - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' })}</strong>
             <button type="button" className="grid h-9 w-9 place-items-center rounded-full hover:bg-slate-100" onClick={() => changeMonth(1)} aria-label="Next month" disabled={Boolean(max && view >= max.slice(0, 7))}>›</button>
           </div>
-          <div className="grid grid-cols-7 gap-1 text-center">
+          <div className="grid grid-cols-7 gap-x-1 gap-y-0 text-center">
             {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((day) => <span key={day} className="py-1 text-[11px] font-bold uppercase text-slate-400">{day}</span>)}
             {Array.from({ length: firstDay }, (_, index) => <span key={`blank-${index}`} />)}
             {Array.from({ length: daysInMonth }, (_, index) => {
@@ -196,7 +194,7 @@ export function DatePicker({ value, max, min, onChange, label = 'Date', classNam
               const selected = value === dateValue
               return (
                 <button type="button" key={dateValue} disabled={disabled} onClick={() => { onChange(dateValue); setOpen(false) }}
-                  className={`grid h-8 w-8 place-items-center rounded-full text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-30 sm:h-9 sm:w-9 ${selected ? 'blue-action-state bg-cobalt text-white hover:bg-black hover:text-white focus-visible:bg-black focus-visible:text-white active:bg-black active:text-white' : 'text-slate-700 hover:bg-cobalt/10 hover:text-cobalt'}`}>
+                  className={`grid h-8 w-8 place-items-center rounded-full text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-30 ${selected ? 'blue-action-state bg-cobalt text-white hover:bg-black hover:text-white focus-visible:bg-black focus-visible:text-white active:bg-black active:text-white' : 'text-slate-700 hover:bg-cobalt/10 hover:text-cobalt'}`}>
                   {day}
                 </button>
               )

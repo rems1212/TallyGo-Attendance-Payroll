@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getIndiaDate } from '../../utils/date'
-import { getBillingPlanQuote, getBillingPresentation, getInitialBillingPlanTier } from '../../utils/billing'
+import { getBillingPresentation } from '../../utils/billing'
+import { DatePicker } from '../../components/ui/ProfessionalCalendar'
+import ListPagination from '../../components/ui/ListPagination'
 import SelectField from '../../components/ui/SelectField'
 import { supabase } from '../../lib/supabase'
+
+const paymentHistoryPageSize = 8
 
 function formatCurrency(value) {
   return new Intl.NumberFormat('en-IN', {
@@ -111,7 +115,121 @@ export function SignupSubscriptionOffers({ selectedType }) {
   )
 }
 
-function PaymentHistory({ submissions, loading, error }) {
+export function SignupPlanSelectionModal({ open, selectedType, planSelected, onClose, onChoose, onFreeTrial }) {
+  const [catalog, setCatalog] = useState(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!open) return undefined
+    let active = true
+    supabase.rpc('get_public_billing_offers')
+      .then(({ data, error: loadError }) => {
+        if (loadError) throw loadError
+        if (active) setCatalog(data)
+      })
+      .catch((loadError) => {
+        if (active) setError(loadError?.message || 'Subscription plans are temporarily unavailable.')
+      })
+    return () => { active = false }
+  }, [open])
+
+  if (!open) return null
+  const remaining = Number(catalog?.founding_slots_remaining) || 0
+  const claimedByPlan = catalog?.founding_slots_by_plan || {}
+
+  return (
+    <div className="fixed inset-0 z-[200] flex items-center justify-center overflow-y-auto bg-obsidian/55 p-3 backdrop-blur-sm sm:p-5" role="presentation">
+      <button type="button" className="absolute inset-0 cursor-default" aria-label="Close plan selection" onClick={onClose} />
+      <section
+        className="relative my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl overflow-y-auto rounded-card border border-slate-200 bg-white shadow-2xl sm:max-h-[calc(100dvh-2.5rem)]"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="signup-plan-title"
+      >
+        <header className="flex items-start justify-between gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5 sm:py-4">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-cobalt">Workspace subscription</p>
+            <h2 id="signup-plan-title" className="mt-1 font-heading text-xl font-bold text-obsidian sm:text-2xl">Choose Your TallyGo Plan</h2>
+            <p className="mt-1 text-sm leading-6 text-slate-600">Select a plan for your workshop or start with a 10-day free trial.</p>
+          </div>
+          <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-slate-200 text-lg font-medium text-slate-600 transition hover:bg-slate-50 hover:text-obsidian" onClick={onClose} aria-label="Close plan selection">×</button>
+        </header>
+
+        <div className="p-3.5 sm:p-5">
+          {remaining > 0 && (
+            <div className="mb-4 flex flex-col gap-1 rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-sm font-bold text-amber-950">First 10 Onboardings / Subscriptions</p>
+                <p className="mt-0.5 text-xs text-amber-800">Limited founding offer</p>
+              </div>
+              <span className="w-fit rounded-full bg-white px-3 py-1.5 text-xs font-bold text-amber-950 shadow-sm">{remaining} of 10 slots remaining</span>
+            </div>
+          )}
+
+          {catalog?.plans?.length ? (
+            <div className="grid gap-3 md:grid-cols-3">
+              {catalog.plans.map((plan) => {
+                const selected = planSelected && plan.account_type === selectedType
+                const amount = remaining > 0 ? plan.founding_amount : plan.mrp_amount
+                const planClaimed = Number(claimedByPlan[plan.account_type]) || 0
+                const planRemaining = remaining > 0 ? Math.max(0, 10 - planClaimed) : 0
+                return (
+                  <article
+                    key={plan.account_type}
+                    className={`relative flex min-h-56 flex-col rounded-2xl border p-3.5 sm:p-4 ${selected ? 'border-cobalt bg-blue-50/50 shadow-md ring-2 ring-blue-100' : 'border-slate-200 bg-white'}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-heading text-lg font-bold capitalize text-obsidian">{plan.account_type}</h3>
+                        <p className="mt-1 text-xs text-slate-500">{plan.worker_band} workers</p>
+                      </div>
+                      {selected && <span className="rounded-full bg-cobalt px-2 py-1 text-[10px] font-bold text-white">Selected</span>}
+                    </div>
+                    {remaining > 0 && (
+                      <div className="mt-2.5 rounded-xl border border-amber-100 bg-amber-50 px-3 py-1.5 text-xs">
+                        <span className="font-bold text-amber-950">{planRemaining} slots remaining</span>
+                        {planClaimed > 0 && <span className="ml-1 text-amber-800">· {planClaimed} claimed</span>}
+                      </div>
+                    )}
+                    <div className="mt-auto pt-5">
+                      {remaining > 0 && <span className="block text-sm text-slate-400 line-through">{formatCurrency(plan.mrp_amount)}</span>}
+                      <span className="block font-heading text-3xl font-bold text-obsidian">{formatCurrency(amount)}</span>
+                      <span className="mt-1 block text-xs text-slate-500">per month · 1-month trial included</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-primary mt-4 min-h-10 w-full"
+                      onClick={() => onChoose(plan.account_type)}
+                    >
+                      {selected ? 'Continue with this plan' : 'Choose Now'}
+                    </button>
+                  </article>
+                )
+              })}
+            </div>
+          ) : (
+            error ? (
+              <p className="rounded-control border border-amber-200 bg-amber-50 p-4 text-center text-sm text-amber-900" role="alert">
+                {error}
+              </p>
+            ) : (
+              <div className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-control border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600" role="status" aria-live="polite">
+                <span className="h-6 w-6 animate-spin rounded-full border-[3px] border-slate-200 border-t-cobalt" aria-hidden="true" />
+                <span>Loading current plan prices…</span>
+              </div>
+            )
+          )}
+
+          <button type="button" className="btn-secondary mt-3 min-h-10 w-full border-slate-300 text-obsidian" onClick={onFreeTrial}>
+            10 Days Free Trial
+          </button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function PaymentHistory({ submissions, loading, error, page, onPageChange }) {
   return (
     <section className="rounded-control border border-slate-200 bg-white p-4">
       <h2 className="font-heading font-bold text-obsidian">Payment history</h2>
@@ -121,7 +239,7 @@ function PaymentHistory({ submissions, loading, error }) {
         <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>
       ) : submissions.length ? (
         <div className="mt-3 divide-y divide-slate-100">
-          {submissions.map((submission) => (
+          {submissions.slice((page - 1) * paymentHistoryPageSize, page * paymentHistoryPageSize).map((submission) => (
             <article className="py-3 first:pt-0 last:pb-0" key={submission.id}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-semibold text-obsidian">{formatCurrency(submission.quoted_amount)} · UTR {submission.utr_reference}</p>
@@ -145,6 +263,15 @@ function PaymentHistory({ submissions, loading, error }) {
       ) : (
         <p className="mt-3 text-sm text-slate-500">No payment submissions yet.</p>
       )}
+      {!loading && !error && submissions.length > paymentHistoryPageSize && (
+        <ListPagination
+          page={page}
+          pageSize={paymentHistoryPageSize}
+          total={submissions.length}
+          onPageChange={onPageChange}
+          label="payment records"
+        />
+      )}
     </section>
   )
 }
@@ -157,16 +284,14 @@ export default function OwnerBilling({
   showLogout = false,
   mode = 'strip',
   onOpenSubscription,
-  preferredPlanTier,
   openPaymentFormRequest = 0,
 }) {
   const [history, setHistory] = useState([])
+  const [historyPage, setHistoryPage] = useState(1)
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState('')
   const [billingTerm, setBillingTerm] = useState(1)
-  const [selectedPlanTier, setSelectedPlanTier] = useState(
-    () => getInitialBillingPlanTier(state.account_type, preferredPlanTier, state.offers),
-  )
+  const [renewalQuoteResult, setRenewalQuoteResult] = useState(null)
   const [paymentFormOpen, setPaymentFormOpen] = useState(() => openPaymentFormRequest > 0)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
@@ -174,6 +299,46 @@ export default function OwnerBilling({
   const [utr, setUtr] = useState('')
   const [paymentDate, setPaymentDate] = useState(getIndiaDate())
   const [proofUrl, setProofUrl] = useState('')
+  const selectedPlanTier = state.account_type
+  const quoteRequestKey = JSON.stringify([
+    shopId,
+    billingTerm,
+    state.billing_status,
+    state.current_period_end,
+    state.expired_at,
+  ])
+
+  useEffect(() => {
+    let active = true
+    if (mode !== 'page' || !shopId) return undefined
+
+    supabase.rpc('get_shop_renewal_quote', {
+      p_shop_id: shopId,
+      p_billing_term_months: billingTerm,
+    })
+      .then(({ data, error: loadError }) => {
+        if (loadError) throw loadError
+        if (!data || typeof data !== 'object') throw new Error('Renewal quote returned an unexpected response.')
+        if (active) setRenewalQuoteResult({ key: quoteRequestKey, quote: data, error: '' })
+      })
+      .catch((loadError) => {
+        if (active) {
+          const message = loadError?.message || ''
+          const error = loadError?.code === 'PGRST202'
+            || /could not find the function public\.get_shop_renewal_quote/i.test(message)
+            ? 'The billing database migrations are not deployed yet. Apply the latest migrations and refresh; payment submission stays paused until server pricing is available.'
+            : message || 'Unable to load server-priced renewal totals.'
+          setRenewalQuoteResult({
+            key: quoteRequestKey,
+            quote: null,
+            error,
+          })
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [billingTerm, mode, quoteRequestKey, shopId])
 
   const loadHistory = useCallback(async () => {
     if (!shopId) return
@@ -188,6 +353,7 @@ export default function OwnerBilling({
       setHistoryError(loadError.message || 'Unable to load payment history.')
     } else {
       setHistory(data || [])
+      setHistoryPage(1)
     }
     setHistoryLoading(false)
   }, [shopId])
@@ -201,10 +367,14 @@ export default function OwnerBilling({
   const presentation = getBillingPresentation(state, latestApproved?.quoted_amount)
   const supportText = state.support_contact || 'TallyGo support contact is not configured yet.'
   const instructions = state.payment_instructions || 'Payment instructions are being configured. Contact support before making a payment.'
-  const cohortType = state.is_founding_offer || (
-    state.is_founding_offer_eligible && Number(state.founding_slots_remaining) > 0
-  ) ? 'founding' : 'standard'
-  const selectedQuote = getBillingPlanQuote(state.offers, cohortType, selectedPlanTier, billingTerm)
+  const cohortType = state.billing_cohort || (state.is_founding_offer ? 'founding' : 'standard')
+  const cohortRateLabel = cohortType === 'founding'
+    ? 'Special rate for first 10 businesses'
+    : 'Standard rate'
+  const quoteReady = renewalQuoteResult?.key === quoteRequestKey
+  const quoteLoading = mode === 'page' && Boolean(shopId) && !quoteReady
+  const quoteError = quoteReady ? renewalQuoteResult.error : ''
+  const selectedQuote = quoteReady ? renewalQuoteResult.quote : null
   const canSubmit = !historyLoading &&
     !hasPendingPayment &&
     state.effective_status !== 'suspended' &&
@@ -267,7 +437,7 @@ export default function OwnerBilling({
           <div className="min-w-0">
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-cobalt">Workspace billing</p>
             <h1 className="mt-1 font-heading text-2xl font-bold text-obsidian">Subscription</h1>
-            <p className="mt-1 text-sm text-slate-600">Choose a plan and billing period. Payments are verified manually; no payment gateway is used.</p>
+            <p className="mt-1 text-sm text-slate-600">Your plan is locked. Choose to renew for 1, 6, or 12 months. It will be active after payment approval.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <StatusPill state={state} paidAmount={latestApproved?.quoted_amount} />
@@ -284,8 +454,8 @@ export default function OwnerBilling({
             <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <SubscriptionFact label="Current plan" value={`${state.account_type || 'Shop'} · ${state.worker_band || '—'} workers`} />
               <SubscriptionFact
-                label="Pricing cohort"
-                value={`${state.is_founding_offer ? 'Founding' : cohortType === 'founding' ? 'Founding eligible' : 'Standard'}${cohortType === 'founding' ? ` · ${state.founding_slots_remaining} left` : ''}`}
+                label="Your rate"
+                value={cohortRateLabel}
               />
               <SubscriptionFact
                 label="Current billing period"
@@ -304,11 +474,15 @@ export default function OwnerBilling({
           <section className="rounded-card border border-slate-200 bg-white p-5 shadow-card sm:p-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <h2 className="font-heading text-lg font-bold text-obsidian">Choose a subscription plan</h2>
-                <p className="mt-1 text-sm text-slate-600">Prices and savings are calculated from the server-verified {cohortType} price schedule.</p>
+                <h2 className="font-heading text-lg font-bold text-obsidian">Your locked subscription plan</h2>
+                <p className="mt-1 text-sm text-slate-600">Plan changes need Super Admin approval. The prices below are set for your account.</p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-blue-50 px-3 py-1.5 text-sm font-bold capitalize text-blue-900">{state.account_type} plan · Locked</span>
+                  <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700">{cohortRateLabel}</span>
+                </div>
               </div>
               <label className="field-label w-full sm:max-w-56">
-                Billing period
+                Renew for how many months?
                 <SelectField className="field-input" aria-label="Billing period" value={billingTerm} onChange={(event) => setBillingTerm(Number(event.target.value))}>
                   <option value="1">1 Month</option>
                   <option value="6">6 Months</option>
@@ -319,64 +493,60 @@ export default function OwnerBilling({
 
             {cohortType === 'founding' && (
               <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-                <p className="font-bold">Founding offer · First 10 onboardings / subscriptions only</p>
-                <p className="mt-1 text-xs">Your founding rate is confirmed again by the server when payment is reviewed.</p>
+                <p className="font-bold">Special rate for the first 10 businesses</p>
+                <p className="mt-1 text-xs">This rate is locked to your account and applies to eligible renewals.</p>
               </div>
             )}
 
-            <div className="mt-4 grid items-stretch gap-3 md:grid-cols-3">
-              {(state.offers || []).map((plan) => {
-                const quote = getBillingPlanQuote(state.offers, cohortType, plan.account_type, billingTerm)
-                const selected = plan.account_type === selectedPlanTier
-                return (
-                  <button
-                    type="button"
-                    key={plan.account_type}
-                    onClick={() => setSelectedPlanTier(plan.account_type)}
-                    aria-pressed={selected}
-                    className={`flex min-h-52 flex-col rounded-2xl border p-4 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cobalt focus-visible:ring-offset-2 sm:p-5 ${
-                      selected ? 'border-cobalt bg-blue-50/60 shadow-[0_12px_30px_rgba(37,99,235,0.12)]' : 'border-slate-200 bg-white hover:border-blue-300 hover:shadow-md'
-                    }`}
-                  >
-                    <div className="flex min-h-12 items-start justify-between gap-2">
-                      <div>
-                        <h3 className="font-heading text-lg font-bold capitalize text-obsidian">{plan.account_type}</h3>
-                        <p className="mt-1 text-xs text-slate-500">{plan.worker_band} workers</p>
-                      </div>
-                      {selected && <span className="rounded-full bg-cobalt px-2.5 py-1 text-[10px] font-bold text-white">Selected</span>}
-                    </div>
-                    <div className="mt-5">
-                      {quote?.discount_amount > 0 && <p className="text-sm text-slate-400 line-through">{formatCurrency(quote.base_amount)}</p>}
-                      <p className="font-heading text-2xl font-bold tabular-nums text-obsidian">{quote ? formatCurrency(quote.quoted_amount) : '—'}</p>
-                      <p className="mt-1 text-xs text-slate-500">total for {billingTerm} {billingTerm === 1 ? 'month' : 'months'}</p>
-                    </div>
-                    <div className="mt-auto pt-4">
-                      {quote?.discount_amount > 0
-                        ? <span className="inline-flex rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">Save {formatCurrency(quote.discount_amount)}</span>
-                        : <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">{cohortType === 'standard' ? 'Standard rate' : 'Monthly rate'}</span>}
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-
-            {selectedQuote ? (
-              <div className="mt-5 grid gap-4 rounded-2xl border border-blue-100 bg-blue-50/60 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:p-5">
-                <div>
-                  <p className="text-sm font-bold text-blue-950">{selectedPlanTier} · {billingTerm} {billingTerm === 1 ? 'month' : 'months'}</p>
-                  <p className="mt-1 text-sm text-blue-900">
-                    {selectedQuote.discount_amount > 0
-                      ? `List ${formatCurrency(selectedQuote.base_amount)} · Savings ${formatCurrency(selectedQuote.discount_amount)}`
-                      : `${cohortType === 'founding' ? 'Founding' : 'Standard'} subscription rate`}
-                  </p>
+            {state.effective_status === 'trial' &&
+              state.billing_status !== 'pending_verification' &&
+              !hasPendingPayment && (
+              <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950" role="status">
+                Your 10-day trial is active. Submit payment details before it ends to keep your owner workspace available; the locked plan will activate after Super Admin approval.
+              </p>
+            )}
+            {state.effective_status === 'expired' && !hasPendingPayment && (
+              <p className="mt-4 rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm leading-6 text-orange-950" role="status">
+                {Number(selectedQuote?.overdue_days) > 0
+                  ? `Renewal is ${selectedQuote.overdue_days} days overdue (${selectedQuote.overdue_months} full 30-day months). `
+                  : 'Your subscription has expired. '}
+                {state.reason && <span>{state.reason} </span>}
+                Worker attendance can continue, and recorded attendance remains available after owner access is restored.
+                <span className="mt-2 block text-xs">Support: {supportText}</span>
+              </p>
+            )}
+            {!hasPendingPayment && (
+              <div className="mt-4">
+                <PaymentInstructions instructions={instructions} supportText={supportText} />
+              </div>
+            )}
+            {quoteLoading ? (
+              <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-600" role="status">Calculating server-verified renewal totals…</p>
+            ) : quoteError ? (
+              <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900" role="alert">{quoteError}</p>
+            ) : selectedQuote ? (
+              <div className="mt-4 rounded-2xl border border-blue-100 bg-blue-50/60 p-4 sm:p-5">
+                <p className="text-sm font-bold capitalize text-blue-950">{selectedPlanTier} plan · {billingTerm} {billingTerm === 1 ? 'month' : 'months'} · {cohortRateLabel}</p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {Number(selectedQuote.overdue_days) > 0 && (
+                    <SubscriptionFact
+                      label={`Missed-period charge · ${selectedQuote.overdue_days} days`}
+                      value={formatCurrency(selectedQuote.catchup_amount)}
+                    />
+                  )}
+                  <SubscriptionFact label={`${billingTerm}-month subscription charge`} value={formatCurrency(selectedQuote.term_amount)} />
+                  <SubscriptionFact label="Total to pay now" value={formatCurrency(selectedQuote.combined_total)} />
+                  <SubscriptionFact label="Plan valid until (estimated)" value={formatDate(selectedQuote.valid_until)} />
                 </div>
-                <div className="sm:text-right">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-blue-800">Total payable</p>
-                  <p className="mt-1 text-2xl font-bold tabular-nums text-obsidian">{formatCurrency(selectedQuote.quoted_amount)}</p>
-                </div>
+                <p className="mt-3 text-xs leading-5 text-slate-600">
+                  Total to pay now = subscription charge {formatCurrency(selectedQuote.term_amount)} + missed-period charge {formatCurrency(selectedQuote.catchup_amount)}. The final valid-until date will be confirmed after Super Admin approval.
+                </p>
+                {Number(selectedQuote.discount_amount) > 0 && (
+                  <p className="mt-3 text-xs font-semibold text-emerald-800">You save {formatCurrency(selectedQuote.discount_amount)} compared to the regular price.</p>
+                )}
               </div>
             ) : (
-              <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900" role="alert">Server pricing is unavailable for this selection. Refresh billing before submitting payment.</p>
+              <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900" role="alert">Server pricing is unavailable for the locked plan. Refresh billing before submitting payment.</p>
             )}
 
             <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -385,9 +555,9 @@ export default function OwnerBilling({
                 type="button"
                 className="btn-primary min-h-11 w-full px-5 sm:w-auto"
                 disabled={!canSubmit}
-                onClick={() => { setPaymentFormOpen((open) => !open); setFormError('') }}
+                onClick={() => { setPaymentDate(getIndiaDate()); setPaymentFormOpen(true); setFormError('') }}
               >
-                {hasPendingPayment ? 'Payment under review' : state.effective_status === 'active' ? 'Renew subscription' : 'Submit payment UTR'}
+                {hasPendingPayment ? 'Payment under review' : state.effective_status === 'expired' ? 'Renew subscription' : 'Submit payment UTR'}
               </button>
             </div>
             {state.billing_status === 'pending_verification' && (
@@ -396,23 +566,26 @@ export default function OwnerBilling({
 
             {paymentFormOpen && canSubmit && (
               <div id="billing-payment-form" className="mt-5 border-t border-slate-100 pt-5">
-                <PaymentInstructions instructions={instructions} supportText={supportText} />
                 <form className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={submitPayment}>
                   <label className="field-label sm:col-span-2">
                     UTR / transaction reference
                     <input className="field-input" value={utr} onChange={(event) => setUtr(event.target.value)} minLength={6} maxLength={80} required autoComplete="off" />
                   </label>
-                  <label className="field-label">
-                    Payment date
-                    <input className="field-input" type="date" value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} max={getIndiaDate()} required />
-                  </label>
+                  <DatePicker
+                    className="sm:col-span-1"
+                    label="Payment date"
+                    value={paymentDate}
+                    onChange={setPaymentDate}
+                    max={getIndiaDate()}
+                  />
                   <label className="field-label">
                     Proof link (optional, HTTPS)
                     <input className="field-input" type="url" value={proofUrl} onChange={(event) => setProofUrl(event.target.value)} placeholder="https://…" maxLength={2048} />
                   </label>
                   <p className="text-sm font-semibold text-slate-700 sm:col-span-2">
-                    Submitting {formatCurrency(selectedQuote.quoted_amount)} for {selectedPlanTier}, {billingTerm} {billingTerm === 1 ? 'month' : 'months'}.
+                    Submitting total {formatCurrency(selectedQuote.combined_total)} ({formatCurrency(selectedQuote.catchup_amount)} catch-up + {formatCurrency(selectedQuote.term_amount)} renewal) for {selectedPlanTier}, {billingTerm} {billingTerm === 1 ? 'month' : 'months'}.
                   </p>
+                  <p className="text-sm text-slate-600 sm:col-span-2">Projected valid until {formatDate(selectedQuote.valid_until)}. Final coverage starts when approved.</p>
                   {formError && <p className="rounded-control bg-red-50 p-3 text-sm text-red-800 sm:col-span-2" role="alert">{formError}</p>}
                   <div className="flex flex-col-reverse gap-2 sm:col-span-2 sm:flex-row sm:justify-end">
                     <button type="button" className="btn-secondary min-h-10 px-4" onClick={() => setPaymentFormOpen(false)} disabled={submitting}>Cancel</button>
@@ -427,7 +600,7 @@ export default function OwnerBilling({
 
           {notice && <p className="rounded-control bg-emerald-50 p-3 text-sm text-emerald-800" role="status">{notice}</p>}
           {formError && !paymentFormOpen && <p className="rounded-control bg-red-50 p-3 text-sm text-red-800" role="alert">{formError}</p>}
-          <PaymentHistory submissions={history} loading={historyLoading} error={historyError} />
+          <PaymentHistory submissions={history} loading={historyLoading} error={historyError} page={historyPage} onPageChange={setHistoryPage} />
         </>
       )}
     </div>
@@ -444,11 +617,42 @@ function SubscriptionFact({ label, value }) {
 }
 
 function PaymentInstructions({ instructions, supportText }) {
+  const [qrFailed, setQrFailed] = useState(false)
+  const configuredQr = String(import.meta.env.VITE_PAYMENT_QR_IMAGE_URL || '').trim()
+  const defaultQr = `${import.meta.env.BASE_URL}payment-qr.jpeg`
+  const qrSource = configuredQr
+    ? configuredQr.startsWith('/') && import.meta.env.BASE_URL !== '/'
+      ? `${import.meta.env.BASE_URL}${configuredQr.slice(1)}`
+      : configuredQr
+    : defaultQr
+  const safeQr = !configuredQr
+    || configuredQr.startsWith('/')
+    || /^https:\/\/\S+$/i.test(configuredQr)
+    || (import.meta.env.DEV && /^http:\/\/localhost(?::\d+)?\/\S*$/i.test(configuredQr))
+
   return (
-    <section className="rounded-control border border-blue-100 bg-blue-50/70 p-4 text-sm text-blue-950">
-      <h2 className="font-bold">Manual payment instructions</h2>
-      <p className="mt-1 whitespace-pre-wrap leading-6">{instructions}</p>
-      <p className="mt-2 text-xs">Support: {supportText}</p>
-    </section>
+    <div className="grid gap-3 lg:grid-cols-[minmax(10rem,0.75fr)_minmax(0,1.25fr)]">
+      <section className="flex flex-col items-center rounded-control border border-slate-200 bg-white p-4 text-center">
+        <h2 className="font-bold text-obsidian">Payment QR</h2>
+        {safeQr && !qrFailed ? (
+          <img
+            src={qrSource}
+            alt="TallyGo payment QR code"
+            className="mt-3 aspect-square w-36 rounded-xl border border-slate-200 object-contain p-1"
+            onError={() => setQrFailed(true)}
+          />
+        ) : (
+          <div className="mt-3 grid aspect-square w-36 place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-xs leading-5 text-slate-500">
+            Payment QR will appear here when configured.
+          </div>
+        )}
+        <p className="mt-2 text-sm font-bold text-obsidian">Scan &amp; Pay here</p>
+      </section>
+      <section className="rounded-control border border-blue-100 bg-blue-50/70 p-4 text-sm text-blue-950">
+        <h2 className="font-bold">Manual payment instructions</h2>
+        <p className="mt-1 whitespace-pre-wrap leading-6">{instructions}</p>
+        <p className="mt-2 text-xs">Support: {supportText}</p>
+      </section>
+    </div>
   )
 }

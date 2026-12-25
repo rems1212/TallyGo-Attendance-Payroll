@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
   getExpiryReminderDismissalKey,
-  getFoundingSequenceDismissalKey,
   getOwnerEntryPopup,
+  getTrialWarningDismissalKey,
   OWNER_PLAN_POPUP_HANDOFF_MS,
   resolveOwnerEntryPopup,
   scheduleOwnerEntryPlanPopup,
@@ -13,6 +13,9 @@ import {
 
 const modalUrl = new URL('../src/features/auth/OwnerBillingEntryModal.jsx', import.meta.url)
 const dashboardUrl = new URL('../src/features/auth/OwnerDashboard.jsx', import.meta.url)
+const signupUrl = new URL('../src/features/auth/OwnerAuth.jsx', import.meta.url)
+const signupBillingUrl = new URL('../src/features/auth/OwnerBilling.jsx', import.meta.url)
+const authUrl = new URL('../src/auth/AuthContext.jsx', import.meta.url)
 
 const trial = {
   billing_status: 'trial',
@@ -37,23 +40,35 @@ test('active paid plans with more than three days left never open entry popups',
   }), null)
 })
 
-test('eligible trial owners see the poster unless a reminder or founding sequence was dismissed', () => {
-  assert.equal(getOwnerEntryPopup(trial), 'founding-poster')
-  assert.equal(getOwnerEntryPopup(trial, { foundingSequenceDismissed: true }), null)
-  assert.equal(getOwnerEntryPopup({ ...trial, days_remaining: 3 }), 'expiry-reminder')
-  assert.equal(getOwnerEntryPopup({ ...trial, days_remaining: 3 }, { expiryReminderDismissed: true }), null)
+test('trial owners get a one-time locked-plan reminder and never get a plan re-pick popup', () => {
+  assert.equal(getOwnerEntryPopup(trial), 'trial-payment-reminder')
+  assert.equal(getOwnerEntryPopup(trial, { trialWarningDismissed: true }), null)
+  assert.equal(getOwnerEntryPopup({ ...trial, days_remaining: 3 }), 'trial-payment-reminder')
+  assert.equal(getOwnerEntryPopup({ ...trial, days_remaining: 3 }, { trialWarningDismissed: true }), null)
   assert.equal(getOwnerEntryPopup({
     ...trial,
     billing_status: 'active',
     effective_status: 'active',
     days_remaining: 2,
   }), 'expiry-reminder')
+  assert.equal(getOwnerEntryPopup({
+    ...trial,
+    billing_status: 'pending_verification',
+    effective_status: 'pending_verification',
+  }), null)
 })
 
 test('expiry and suspension gates take priority over plan offers and reminders', () => {
   assert.equal(getOwnerEntryPopup({ ...trial, days_remaining: 1, billing_status: 'expired', effective_status: 'expired' }), 'expired')
   assert.equal(getOwnerEntryPopup({ ...trial, billing_status: 'suspended', effective_status: 'suspended' }), 'suspended')
-  assert.equal(getOwnerEntryPopup({ ...trial, days_remaining: 3, is_founding_offer_eligible: false }), 'expiry-reminder')
+  assert.equal(getOwnerEntryPopup({
+    ...trial,
+    billing_status: 'active',
+    effective_status: 'active',
+    plan_activated_at: '2026-12-01T00:00:00Z',
+    days_remaining: 3,
+    is_founding_offer_eligible: false,
+  }), 'expiry-reminder')
   assert.equal(resolveOwnerEntryPopup({ billing_status: 'expired', effective_status: 'expired' }), 'expired')
   assert.equal(resolveOwnerEntryPopup({ billing_status: 'suspended', effective_status: 'suspended' }), 'suspended')
 })
@@ -85,7 +100,7 @@ test('poster cancel hands off to the plan popup after two seconds, then plan can
   assert.equal(popup, 'founding-plan')
   popup = transitionOwnerEntryPopup(popup, 'dismiss')
   assert.equal(popup, null)
-  assert.equal(getOwnerEntryPopup(trial, { foundingSequenceDismissed: true }), null)
+  assert.equal(getOwnerEntryPopup(trial), 'trial-payment-reminder')
   cleanup()
   assert.equal(clearedTimer, 27)
 })
@@ -112,12 +127,15 @@ test('handoff cleanup prevents a delayed plan popup after unmount', () => {
 test('reminder dismissal is scoped to an owner and day, founding dismissal to the session owner', () => {
   assert.notEqual(getExpiryReminderDismissalKey('shop-a', '2026-12-24'), getExpiryReminderDismissalKey('shop-a', '2026-12-25'))
   assert.notEqual(getExpiryReminderDismissalKey('shop-a', '2026-12-24'), getExpiryReminderDismissalKey('shop-b', '2026-12-24'))
-  assert.notEqual(getFoundingSequenceDismissalKey('shop-a'), getFoundingSequenceDismissalKey('shop-b'))
+  assert.notEqual(getTrialWarningDismissalKey('shop-a'), getTrialWarningDismissalKey('shop-b'))
 })
 
 test('entry modals keep responsive scrollable sizing and accessible dialog semantics', async () => {
   const modal = await readFile(modalUrl, 'utf8')
   const dashboard = await readFile(dashboardUrl, 'utf8')
+  const dismissHandlerStart = dashboard.indexOf('function dismissEntryPopup()')
+  const dismissHandlerEnd = dashboard.indexOf('function continueToSubscription()', dismissHandlerStart)
+  const dismissHandler = dashboard.slice(dismissHandlerStart, dismissHandlerEnd)
 
   assert.match(modal, /max-h-\[calc\(100dvh-1\.5rem\)\].*overflow-y-auto/)
   assert.match(modal, /sm:grid-cols-3/)
@@ -126,5 +144,48 @@ test('entry modals keep responsive scrollable sizing and accessible dialog seman
   assert.match(modal, /Submit payment proof/)
   assert.match(modal, /mt-4 inline-flex min-h-9/)
   assert.match(modal, /Your plan/)
-  assert.match(dashboard, /return scheduleOwnerEntryPlanPopup/)
+  assert.match(dashboard, /getOwnerEntryPopup\(billingState/)
+  assert.match(dashboard, /dashboardEntry: tab === 'dashboard'/)
+  assert.match(dismissHandler, /setDismissedTrialWarningKey\(trialWarningDismissalKey\)/)
+  assert.match(dismissHandler, /setDismissedExpiryReminderKey\(reminderDismissalKey\)/)
+})
+
+test('signup opens a clean two-second plan popup with per-plan remaining slots', async () => {
+  const signup = await readFile(signupUrl, 'utf8')
+  const billing = await readFile(signupBillingUrl, 'utf8')
+
+  assert.match(signup, /window\.setTimeout\(\(\) => setPlanModalOpen\(true\), 2000\)/)
+  assert.doesNotMatch(signup, /Choose Your TallyGo Plan'\}/)
+  assert.match(billing, /founding_slots_by_plan/)
+  assert.match(billing, /10 - planClaimed/)
+  assert.match(billing, /md:grid-cols-3/)
+  assert.match(billing, /First 10 Onboardings \/ Subscriptions/)
+  assert.match(billing, /10 Days Free Trial/)
+  assert.match(billing, /animate-spin/)
+  assert.match(billing, /planSelected && plan\.account_type === selectedType/)
+  assert.match(billing, /max-w-3xl/)
+  assert.match(billing, /text-obsidian" onClick=\{onFreeTrial\}/)
+})
+
+test('owner sidebar name wraps inside a flexible header beside a fixed-width toggle', async () => {
+  const dashboard = await readFile(dashboardUrl, 'utf8')
+  const header = dashboard.slice(dashboard.indexOf('className="relative mb-4 flex min-h-14'), dashboard.indexOf('<div className="relative">', dashboard.indexOf('className="relative mb-4 flex min-h-14')))
+
+  assert.match(header, /min-w-0 flex-1/)
+  assert.match(header, /line-clamp-2 break-words/)
+  assert.match(header, /gap-2/)
+  assert.match(header, /h-9 w-9 shrink-0/)
+  assert.match(header, /sidebarCollapsed \? 'lg:hidden' : ''/)
+  assert.match(header, /mobile-sidebar-close ml-auto/)
+  assert.match(dashboard, /<OwnerBilling\s+key=\{openPaymentFormRequest\}/)
+})
+
+test('paid signup plan locks business type while free trial leaves it selectable', async () => {
+  const signup = await readFile(signupUrl, 'utf8')
+  const auth = await readFile(authUrl, 'utf8')
+
+  assert.match(signup, /disabled=\{paidPlanSelected\}/)
+  assert.match(signup, /setPaidPlanSelected\(true\)/)
+  assert.match(signup, /setPaidPlanSelected\(false\)/)
+  assert.match(auth, /The selected plan and business type must match/)
 })

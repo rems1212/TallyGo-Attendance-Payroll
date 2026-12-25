@@ -2,19 +2,21 @@ export const OWNER_PLAN_POPUP_HANDOFF_MS = 2000
 
 export function getOwnerEntryPopup(state, {
   expiryReminderDismissed = false,
-  foundingSequenceDismissed = false,
+  trialWarningDismissed = false,
 } = {}) {
   const billingStatus = state?.billing_status
   const effectiveStatus = state?.effective_status || billingStatus
 
   if (billingStatus === 'suspended' || effectiveStatus === 'suspended') return 'suspended'
   if (billingStatus === 'expired' || effectiveStatus === 'expired') return 'expired'
+  if (billingStatus === 'pending_delete' || effectiveStatus === 'pending_delete') return null
+  if (billingStatus === 'pending_verification' || effectiveStatus === 'pending_verification') return null
 
   const daysRemaining = Number(state?.days_remaining)
   const hasDaysRemaining = state?.days_remaining !== null &&
     state?.days_remaining !== undefined &&
     Number.isFinite(daysRemaining)
-  if (['trial', 'active'].includes(effectiveStatus) && hasDaysRemaining && daysRemaining <= 3) {
+  if (effectiveStatus === 'active' && hasDaysRemaining && daysRemaining <= 3) {
     return expiryReminderDismissed ? null : 'expiry-reminder'
   }
 
@@ -24,11 +26,9 @@ export function getOwnerEntryPopup(state, {
     billingStatus === 'trial' &&
     effectiveStatus === 'trial' &&
     !state?.plan_activated_at &&
-    state?.is_founding_offer_eligible === true &&
-    Number(state?.founding_slots_remaining) > 0 &&
-    !foundingSequenceDismissed
+    !trialWarningDismissed
   ) {
-    return 'founding-poster'
+    return 'trial-payment-reminder'
   }
 
   return null
@@ -81,4 +81,8 @@ export function getExpiryReminderDismissalKey(shopId, date) {
 
 export function getFoundingSequenceDismissalKey(shopId) {
   return `tallygo_owner_founding_sequence_dismissed_${shopId}`
+}
+
+export function getTrialWarningDismissalKey(shopId) {
+  return `tallygo_owner_trial_warning_${shopId}`
 }

@@ -119,14 +119,14 @@ export default function OwnerBillingEntryModal({
         <ModalHeading
           eyebrow="Workspace access"
           title="Your subscription has expired"
-          description="Renew your plan by submitting payment proof. Workspace access remains restricted until the payment is approved."
+          description="Renew your locked plan. Owner workspace access returns after Super Admin approves your payment; worker attendance continues during the gap."
           onClose={onClose}
         />
         <div className="px-4 py-4 sm:px-6">
-          <p className="text-sm leading-6 text-slate-600">Your plan, billing period, and server-verified amount are available on the Subscription page.</p>
+          <p className="text-sm leading-6 text-slate-600">Your catch-up amount, selected renewal term, combined total, and projected valid-until date are calculated on the Subscription page.</p>
           <p className="mt-3 text-xs text-slate-500">Support: {supportContact}</p>
         </div>
-        <EntryActions onCancel={onClose} onContinue={onContinue} continueLabel="Submit payment UTR" />
+        <EntryActions onCancel={onClose} onContinue={onContinue} continueLabel="Renew" />
       </ModalShell>
     )
   }
@@ -147,6 +147,26 @@ export default function OwnerBillingEntryModal({
           <p className="mt-3 text-xs text-slate-500">Support: {supportContact}</p>
         </div>
         <EntryActions onCancel={onClose} onContinue={onContinue} continueLabel="View subscription" />
+      </ModalShell>
+    )
+  }
+
+  if (type === 'trial-payment-reminder') {
+    const daysRemaining = Number(state?.days_remaining) || 0
+    return (
+      <ModalShell onClose={onClose} width="max-w-lg">
+        <ModalHeading
+          eyebrow="10-day free trial"
+          title="Choose a plan and complete payment"
+          description={`${daysRemaining} ${daysRemaining === 1 ? 'day' : 'days'} remaining · Your workspace stays on trial until your plan payment is approved.`}
+          onClose={onClose}
+        />
+        <div className="px-4 py-4 sm:px-6">
+          <p className="text-sm leading-6 text-slate-600">Open your Subscription workspace to review the plan shown for this account, choose a billing period, and submit your payment UTR.</p>
+          <p className="mt-3 text-xs text-slate-500">Payment is required only after you choose a paid plan. Your free trial remains active during the trial period.</p>
+          <p className="mt-3 text-xs text-slate-500">Support: {supportContact}</p>
+        </div>
+        <EntryActions onCancel={onClose} onContinue={onContinue} continueLabel="View plan & pay" />
       </ModalShell>
     )
   }

@@ -202,7 +202,7 @@ async function getWorkerSession(token: string, includeHistory = false) {
   if (shopError) throw new Error(`Shop lookup failed (${shopError.code || 'unknown'}).`)
   if (!shop) return null
   const billingState = await getShopBillingState(worker.shop_id)
-  if (!billingState.operational_allowed) {
+  if (!isWorkerAttendanceAllowed(billingState)) {
     const { error: revokeError } = await serviceClient
       .from('worker_sessions')
       .update({ revoked_at: new Date().toISOString() })
@@ -331,7 +331,16 @@ async function getShopBillingState(shopId: string) {
   if (error || !data) {
     throw new Error(`Shop billing status lookup failed (${error?.code || 'unknown'}).`)
   }
-  return data as { operational_allowed: boolean; effective_status: string }
+  return data as {
+    attendance_allowed?: boolean
+    billing_status?: string
+    effective_status: string
+  }
+}
+
+function isWorkerAttendanceAllowed(state: Awaited<ReturnType<typeof getShopBillingState>>) {
+  if (typeof state.attendance_allowed === 'boolean') return state.attendance_allowed
+  return !['suspended', 'pending_delete'].includes(state.billing_status || state.effective_status)
 }
 
 Deno.serve(async (request: Request) => {
@@ -398,7 +407,7 @@ Deno.serve(async (request: Request) => {
         console.error('Worker shop billing lookup failed.')
         return respond(503, { error: 'Worker authentication is temporarily unavailable.' })
       }
-      if (!shopBillingState.operational_allowed) {
+      if (!isWorkerAttendanceAllowed(shopBillingState)) {
         return respond(403, { error: 'This shop is not currently active. Please contact the owner.' })
       }
 
@@ -541,8 +550,8 @@ Deno.serve(async (request: Request) => {
         .maybeSingle()
       if (shopError || !shop) return respond(503, { error: 'Shop location is unavailable.' })
       const attendanceBillingState = await getShopBillingState(session.worker.shop_id)
-      if (!attendanceBillingState.operational_allowed) {
-        return respond(403, { error: 'This shop subscription does not allow attendance operations.' })
+      if (!isWorkerAttendanceAllowed(attendanceBillingState)) {
+        return respond(403, { error: 'This workplace is disabled by an administrator. Contact support.' })
       }
 
       let distanceMeters: number | null = null
@@ -644,8 +653,8 @@ Deno.serve(async (request: Request) => {
         .maybeSingle()
       if (shopError || !shop) return respond(503, { error: 'Shop settings are unavailable.' })
       const clockOutBillingState = await getShopBillingState(session.worker.shop_id)
-      if (!clockOutBillingState.operational_allowed) {
-        return respond(403, { error: 'This shop subscription does not allow attendance operations.' })
+      if (!isWorkerAttendanceAllowed(clockOutBillingState)) {
+        return respond(403, { error: 'This workplace is disabled by an administrator. Contact support.' })
       }
       if (!shop.shift_start || !shop.shift_end || !Number.isFinite(Number(shop.shift_hours)) || Number(shop.shift_hours) <= 0) {
         return respond(409, { error: 'The owner must set shift start, shift end, and shift hours before clock-out.' })

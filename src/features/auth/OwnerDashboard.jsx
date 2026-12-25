@@ -29,11 +29,9 @@ import { formatAttendanceTime, getIndiaDate } from '../../utils/date'
 import { matchesAmountRange, paginateItems } from '../../utils/listFilters'
 import {
   getExpiryReminderDismissalKey,
-  getFoundingSequenceDismissalKey,
+  getTrialWarningDismissalKey,
   getOwnerEntryPopup,
   resolveOwnerEntryPopup,
-  scheduleOwnerEntryPlanPopup,
-  transitionOwnerEntryPopup,
 } from '../../utils/ownerEntryPopups'
 
 const workerColumns = 'id,shop_id,name,mobile,monthly_salary,per_day_rate,piece_rate,is_active,created_at,updated_at'
@@ -191,11 +189,10 @@ export default function OwnerDashboard() {
   const [payrollPage, setPayrollPage] = useState(1)
   const [dashboardPopup, setDashboardPopup] = useState(null)
   const [dashboardPopupPage, setDashboardPopupPage] = useState(1)
-  const [entryPopupOverride, setEntryPopupOverride] = useState(undefined)
-  const [entryPopupOverrideDismissedOn, setEntryPopupOverrideDismissedOn] = useState(null)
-  const [preferredPlanTier, setPreferredPlanTier] = useState(null)
   const [openPaymentFormRequest, setOpenPaymentFormRequest] = useState(0)
   const [dismissedExpiredPopupKey, setDismissedExpiredPopupKey] = useState(null)
+  const [dismissedTrialWarningKey, setDismissedTrialWarningKey] = useState('')
+  const [dismissedExpiryReminderKey, setDismissedExpiryReminderKey] = useState('')
   const [confirmRequest, setConfirmRequest] = useState(null)
   const [dashboardRecentPage, setDashboardRecentPage] = useState(1)
   const [selectedWorker, setSelectedWorker] = useState(null)
@@ -391,13 +388,6 @@ export default function OwnerDashboard() {
       window.removeEventListener('focus', refreshOnFocus)
     }
   }, [ownerShop?.id, selectedMonth, refreshBilling])
-
-  useEffect(() => {
-    if (entryPopupOverride !== 'founding-handoff') return undefined
-    return scheduleOwnerEntryPlanPopup(() => {
-      setEntryPopupOverride((current) => transitionOwnerEntryPopup(current, 'handoff-complete'))
-    })
-  }, [entryPopupOverride])
 
   useEffect(() => {
     let active = true
@@ -1388,61 +1378,49 @@ export default function OwnerDashboard() {
   }
 
   const reminderDismissalKey = ownerShop?.id ? getExpiryReminderDismissalKey(ownerShop.id, today) : ''
-  const foundingDismissalKey = ownerShop?.id ? getFoundingSequenceDismissalKey(ownerShop.id) : ''
+  const trialWarningDismissalKey = ownerShop?.id ? getTrialWarningDismissalKey(ownerShop.id) : ''
   const autoEntryPopup = !billingLoading && billingState && ownerShop?.id
     ? getOwnerEntryPopup(billingState, {
-      expiryReminderDismissed: localStorage.getItem(reminderDismissalKey) === '1',
-      foundingSequenceDismissed: sessionStorage.getItem(foundingDismissalKey) === '1',
+      expiryReminderDismissed: localStorage.getItem(reminderDismissalKey) === '1'
+        || dismissedExpiryReminderKey === reminderDismissalKey,
+      trialWarningDismissed: localStorage.getItem(trialWarningDismissalKey) === '1'
+        || dismissedTrialWarningKey === trialWarningDismissalKey,
     })
     : null
   const expiredPopupKey = `${billingState?.current_period_end || ''}:${billingState?.trial_ends_at || ''}`
   const entryPopup = resolveOwnerEntryPopup(billingState, {
     autoPopup: autoEntryPopup,
-    override: entryPopupOverride === null && entryPopupOverrideDismissedOn !== today
-      ? undefined
-      : entryPopupOverride,
     dashboardEntry: tab === 'dashboard',
     expiredDismissed: dismissedExpiredPopupKey === expiredPopupKey,
   })
 
   function dismissEntryPopup() {
+    if (entryPopup === 'trial-payment-reminder') {
+      localStorage.setItem(getTrialWarningDismissalKey(ownerShop.id), '1')
+      setDismissedTrialWarningKey(trialWarningDismissalKey)
+    }
     if (entryPopup === 'expiry-reminder') {
       localStorage.setItem(getExpiryReminderDismissalKey(ownerShop.id, today), '1')
-    }
-    if (entryPopup === 'founding-poster' || entryPopup === 'founding-plan') {
-      sessionStorage.setItem(getFoundingSequenceDismissalKey(ownerShop.id), '1')
-      setEntryPopupOverrideDismissedOn(today)
-      setEntryPopupOverride((current) => transitionOwnerEntryPopup(current ?? entryPopup, 'dismiss'))
-      return
+      setDismissedExpiryReminderKey(reminderDismissalKey)
     }
     if (entryPopup === 'expired') setDismissedExpiredPopupKey(expiredPopupKey)
-    if (entryPopup === 'founding-handoff') return
-    setEntryPopupOverrideDismissedOn(today)
-    setEntryPopupOverride(null)
   }
 
   function continueToSubscription() {
+    if (entryPopup === 'trial-payment-reminder') {
+      localStorage.setItem(getTrialWarningDismissalKey(ownerShop.id), '1')
+      setDismissedTrialWarningKey(trialWarningDismissalKey)
+    }
     if (entryPopup === 'expiry-reminder') {
       localStorage.setItem(getExpiryReminderDismissalKey(ownerShop.id, today), '1')
+      setDismissedExpiryReminderKey(reminderDismissalKey)
     }
-    setEntryPopupOverrideDismissedOn(today)
-    setEntryPopupOverride(null)
     setTab('subscription')
   }
 
   function continueToPaymentForm() {
     setDismissedExpiredPopupKey(expiredPopupKey)
-    setEntryPopupOverrideDismissedOn(today)
-    setEntryPopupOverride(null)
     setOpenPaymentFormRequest((request) => request + 1)
-  }
-
-  function choosePopupPlan(planTier) {
-    sessionStorage.setItem(getFoundingSequenceDismissalKey(ownerShop.id), '1')
-    setPreferredPlanTier(planTier)
-    setEntryPopupOverrideDismissedOn(today)
-    setEntryPopupOverride((current) => transitionOwnerEntryPopup(current ?? entryPopup, 'select-plan'))
-    setTab('subscription')
   }
 
   const entryPopupModal = (
@@ -1451,8 +1429,6 @@ export default function OwnerDashboard() {
       state={billingState}
       onClose={dismissEntryPopup}
       onContinue={entryPopup === 'expired' ? continueToPaymentForm : continueToSubscription}
-      onPosterCancel={() => setEntryPopupOverride((current) => transitionOwnerEntryPopup(current ?? entryPopup, 'cancel'))}
-      onChoosePlan={choosePopupPlan}
     />
   )
   const scheduledShiftHours = getShiftDurationHours(shop.shift_start, shop.shift_end)
@@ -1489,7 +1465,6 @@ export default function OwnerDashboard() {
           onLogout={logout}
           showLogout
           mode="page"
-          preferredPlanTier={preferredPlanTier}
           openPaymentFormRequest={openPaymentFormRequest}
         />
         {entryPopupModal}
@@ -1511,18 +1486,18 @@ export default function OwnerDashboard() {
           className={`${moreMounted ? 'fixed inset-y-0 left-0 z-[60] block w-[min(15rem,calc(100vw-1rem))] shadow-2xl' : 'hidden'} mobile-sidebar-panel fixed inset-y-0 left-0 bg-[var(--sidebar-surface)] shadow-[8px_0_30px_rgba(27,52,111,0.06)] transition-[width] lg:z-40 lg:block lg:h-screen ${moreOpen ? 'is-open' : 'is-closing'} ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-60'}`}
         >
           <div className="flex h-full flex-col overflow-y-auto px-3 pb-3">
-            <div className="relative mb-4 flex min-h-14 items-center justify-center px-2 py-3">
-              <div className={`relative flex min-w-0 flex-1 items-center justify-center pr-9 lg:pr-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-                <h1 className="w-full truncate text-center font-heading text-base font-bold text-obsidian">{shop.shop_name || 'Your Workspace'}</h1>
+            <div className="relative mb-4 flex min-h-14 min-w-0 items-center gap-2 px-2 py-3">
+              <button type="button" className={`owner-sidebar-toggle relative left-auto hidden h-9 w-9 shrink-0 place-items-center rounded-control text-slate-600 transition hover:bg-cobalt/10 hover:text-cobalt lg:grid ${sidebarCollapsed ? 'lg:absolute lg:left-1/2 lg:ml-[-18px]' : ''}`} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+                <Icon name="sidebar" size={19} />
+              </button>
+              <div className={`relative min-w-0 flex-1 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+                <h1 className="line-clamp-2 break-words font-heading text-sm font-bold leading-5 text-obsidian sm:text-base">{shop.shop_name || 'Your Workspace'}</h1>
                 <svg className="owner-sidebar-underline" viewBox="0 0 120 20" fill="none" aria-hidden="true">
                   <path className="owner-sidebar-underline-path" d="M3 10C31 3 88 3 117 10" pathLength="100" />
                   <path className="owner-sidebar-underline-path" d="M25 16C45 11 75 11 96 14" pathLength="100" />
                 </svg>
               </div>
-              <button type="button" className={`owner-sidebar-toggle absolute left-3 hidden h-9 w-9 shrink-0 place-items-center rounded-control text-slate-600 transition hover:bg-cobalt/10 hover:text-cobalt lg:grid ${sidebarCollapsed ? 'lg:left-1/2 lg:ml-[-24px]' : ''}`} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
-                <Icon name="sidebar" size={19} />
-              </button>
-              <button type="button" className="mobile-sidebar-close absolute right-2 grid h-9 w-9 shrink-0 place-items-center rounded-full lg:hidden" onClick={() => setMoreOpen(false)} aria-label="Close navigation" title="Close"><Icon name="close" size={18} /></button>
+              <button type="button" className="mobile-sidebar-close ml-auto grid h-9 w-9 shrink-0 place-items-center rounded-full lg:hidden" onClick={() => setMoreOpen(false)} aria-label="Close navigation" title="Close"><Icon name="close" size={18} /></button>
             </div>
             <div className="relative">
               <span
@@ -2170,7 +2145,6 @@ export default function OwnerDashboard() {
                 shopId={ownerShop.id}
                 onRefresh={() => refreshBilling()}
                 mode="page"
-                preferredPlanTier={preferredPlanTier}
                 openPaymentFormRequest={openPaymentFormRequest}
               />
             )}

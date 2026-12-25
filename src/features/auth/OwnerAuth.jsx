@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CodexLogo from '../../components/brand/CodexLogo'
 import SelectField from '../../components/ui/SelectField'
 import StatusModal from '../../components/ui/StatusModal'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabaseConfigError } from '../../lib/supabase'
-import { SignupSubscriptionOffers } from './OwnerBilling'
+import { SignupPlanSelectionModal } from './OwnerBilling'
 
 export default function OwnerAuth({ mode }) {
   const navigate = useNavigate()
@@ -19,6 +19,15 @@ export default function OwnerAuth({ mode }) {
   const [notice, setNotice] = useState('')
   const [createdWorkspace, setCreatedWorkspace] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [planSelected, setPlanSelected] = useState(false)
+  const [paidPlanSelected, setPaidPlanSelected] = useState(false)
+  const [planModalOpen, setPlanModalOpen] = useState(false)
+
+  useEffect(() => {
+    if (!isSignup) return undefined
+    const timer = window.setTimeout(() => setPlanModalOpen(true), 2000)
+    return () => window.clearTimeout(timer)
+  }, [isSignup])
 
   async function submit(event) {
     event.preventDefault()
@@ -34,11 +43,16 @@ export default function OwnerAuth({ mode }) {
       setError(supabaseConfigError)
       return
     }
+    if (isSignup && !planSelected) {
+      setError('Choose a TallyGo plan or start the 10-day free trial before creating your workspace.')
+      setPlanModalOpen(true)
+      return
+    }
 
     setSubmitting(true)
     try {
       if (isSignup) {
-        const result = await signupOwner({ email, password, shopName: shopName.trim(), businessType })
+        const result = await signupOwner({ email, password, shopName: shopName.trim(), businessType, planTier: businessType })
         if (result.requiresConfirmation) {
           setCreatedWorkspace(true)
           setNotice('A confirmation link has been sent to your email. Please check your inbox or spam folder, confirm your email, then sign in to open your workspace.')
@@ -109,13 +123,14 @@ export default function OwnerAuth({ mode }) {
                   className="field-input"
                   value={businessType}
                   onChange={(event) => setBusinessType(event.target.value)}
+                  disabled={paidPlanSelected}
+                  aria-label={paidPlanSelected ? 'Business type locked to selected paid plan' : 'Business type'}
                 >
                   <option value="shop">Shop</option>
                   <option value="showroom">Showroom</option>
                   <option value="factory">Factory</option>
                 </SelectField>
               </label>
-              <SignupSubscriptionOffers selectedType={businessType} />
             </>
           )}
           <label className="field-label">
@@ -191,6 +206,25 @@ export default function OwnerAuth({ mode }) {
         actionLabel={createdWorkspace ? 'Continue to login' : 'OK'}
         onAction={createdWorkspace ? () => { setNotice(''); navigate('/owner/login') } : () => setNotice('')}
       />
+      {isSignup && (
+        <SignupPlanSelectionModal
+          open={planModalOpen}
+          selectedType={businessType}
+          planSelected={planSelected}
+          onClose={() => setPlanModalOpen(false)}
+          onChoose={(planTier) => {
+            setBusinessType(planTier)
+            setPlanSelected(true)
+            setPaidPlanSelected(true)
+            setPlanModalOpen(false)
+          }}
+          onFreeTrial={() => {
+            setPlanSelected(true)
+            setPaidPlanSelected(false)
+            setPlanModalOpen(false)
+          }}
+        />
+      )}
     </main>
   )
 }

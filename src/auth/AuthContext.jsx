@@ -167,10 +167,14 @@ export function AuthProvider({ children }) {
     return account
   }, [hydrateSession])
 
-  const signupOwner = useCallback(async ({ email, password, shopName, businessType }) => {
+  const signupOwner = useCallback(async ({ email, password, shopName, businessType, planTier }) => {
     if (!isSupabaseConfigured) throw new Error('Supabase is not configured.')
     const normalizedShopName = shopName.trim()
     const normalizedEmail = email.trim().toLowerCase()
+    const normalizedPlanTier = planTier || businessType
+    if (normalizedPlanTier !== businessType) {
+      throw new Error('The selected plan and business type must match.')
+    }
     if (!normalizedShopName) throw new Error('Business name is required.')
     if (normalizedShopName.length > 120) throw new Error('Business name must be 120 characters or fewer.')
     if (normalizedShopName.length < 2) throw new Error('Business name must contain at least 2 characters.')
@@ -186,7 +190,12 @@ export function AuthProvider({ children }) {
       email: normalizedEmail,
       password,
       options: {
-        data: { shop_name: normalizedShopName, business_type: businessType },
+        data: {
+          shop_name: normalizedShopName,
+          business_type: businessType,
+          plan_tier: planTier || businessType,
+          trial_choice: '10_day_free_trial',
+        },
         emailRedirectTo: getAuthRedirectUrl({
           origin: window.location.origin,
           baseUrl: import.meta.env.BASE_URL,

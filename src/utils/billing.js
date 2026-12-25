@@ -5,6 +5,30 @@ function timestamp(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
+function indiaCalendarDay(value) {
+  if (!value) return null
+  const date = value instanceof Date ? value : new Date(value)
+  if (!Number.isFinite(date.getTime())) return null
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date).map(({ type, value: part }) => [type, part]))
+  return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day))
+}
+
+export function getRenewalGapDays(expiredAt, now = new Date()) {
+  const expiredDay = indiaCalendarDay(expiredAt)
+  const today = indiaCalendarDay(now)
+  if (expiredDay === null || today === null) return 0
+  return Math.max(0, Math.floor((today - expiredDay) / DAY_MS))
+}
+
+export function getRenewalCatchupAmount(monthlyPrice, overdueDays) {
+  return Math.round((Number(monthlyPrice) / 30) * Math.max(0, Number(overdueDays) || 0))
+}
+
 export function getBillingAccess(shop, now = new Date()) {
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime()
   const trialEnd = timestamp(shop?.trial_ends_at)
@@ -40,7 +64,7 @@ export function getBillingAccess(shop, now = new Date()) {
     ? null
     : Math.max(0, Math.ceil((expiry - nowMs) / DAY_MS))
   const operationalAllowed = effectiveStatus === 'trial' || effectiveStatus === 'active'
-  const offerCardsVisible = !activated && status !== 'suspended' && status !== 'pending_delete'
+  const offerCardsVisible = false
 
   return {
     effectiveStatus,
@@ -50,7 +74,9 @@ export function getBillingAccess(shop, now = new Date()) {
     billingOnly: effectiveStatus === 'expired' || effectiveStatus === 'pending_verification',
     blocked: effectiveStatus === 'suspended' || effectiveStatus === 'pending_delete',
     offerCardsVisible,
-    foundingOfferEligible: offerCardsVisible &&
+    foundingOfferEligible: !activated &&
+      status !== 'suspended' &&
+      status !== 'pending_delete' &&
       shop?.is_founding_offer_eligible === true &&
       Number(shop?.founding_slots_remaining) > 0,
     reason: status === 'suspended'

@@ -8,6 +8,8 @@ import {
   getBillingAccess,
   getFoundingSlotsRemaining,
   getInitialBillingPlanTier,
+  getRenewalCatchupAmount,
+  getRenewalGapDays,
 } from '../src/utils/billing.js'
 
 const migrationUrl = new URL('../supabase/migrations/202612230002_assisted_billing_lifecycle.sql', import.meta.url)
@@ -15,6 +17,8 @@ const selectablePlansMigrationUrl = new URL('../supabase/migrations/202612240001
 const billingTermsMigrationUrl = new URL('../supabase/migrations/202612240002_billing_terms_and_server_pricing.sql', import.meta.url)
 const ownerBillingUrl = new URL('../src/features/auth/OwnerBilling.jsx', import.meta.url)
 const ownerDashboardUrl = new URL('../src/features/auth/OwnerDashboard.jsx', import.meta.url)
+const workerAuthUrl = new URL('../supabase/functions/worker-auth/index.ts', import.meta.url)
+const lockedRenewalMigrationUrl = new URL('../supabase/migrations/202612250002_locked_plans_and_gap_renewal.sql', import.meta.url)
 
 test('the 10-day trial is allowed through its exact end timestamp, then expires', () => {
   const end = new Date('2026-12-11T00:00:00.000Z')
@@ -55,7 +59,7 @@ test('founding offers disappear after activation and cannot exceed ten claimed s
     founding_slots_remaining: 1,
   }
 
-  assert.equal(getBillingAccess(trial).offerCardsVisible, true)
+  assert.equal(getBillingAccess(trial).offerCardsVisible, false)
   assert.equal(getBillingAccess(trial).foundingOfferEligible, true)
   assert.equal(getBillingAccess({
     ...trial,
@@ -131,19 +135,17 @@ test('server price lookup returns exact founding and standard term totals withou
   assert.equal(getBillingPlanQuote(catalog, 'founding', 'factory', 6), null)
 })
 
-test('subscription plan defaults to the current tier and honors an explicit valid choice', async () => {
-  const offers = [{ account_type: 'shop' }, { account_type: 'showroom' }, { account_type: 'factory' }]
+test('registered subscription plan stays locked and selectable tier cards are removed', async () => {
   const [ownerBilling, ownerDashboard] = await Promise.all([
     readFile(ownerBillingUrl, 'utf8'),
     readFile(ownerDashboardUrl, 'utf8'),
   ])
 
-  assert.equal(getInitialBillingPlanTier('showroom', null, offers), 'showroom')
-  assert.equal(getInitialBillingPlanTier('showroom', 'factory', offers), 'factory')
-  assert.equal(getInitialBillingPlanTier('showroom', 'legacy', offers), 'showroom')
-  assert.match(ownerBilling, /getInitialBillingPlanTier\(state\.account_type, preferredPlanTier, state\.offers\)/)
-  assert.match(ownerDashboard, /const \[preferredPlanTier, setPreferredPlanTier\] = useState\(null\)/)
-  assert.match(ownerDashboard, /setPreferredPlanTier\(planTier\)/)
+  assert.equal(getInitialBillingPlanTier('showroom', null, [{ account_type: 'showroom' }]), 'showroom')
+  assert.match(ownerBilling, /Your plan is locked/)
+  assert.match(ownerBilling, /const selectedPlanTier = state\.account_type/)
+  assert.doesNotMatch(ownerBilling, /onClick=\{\(\) => setSelectedPlanTier/)
+  assert.doesNotMatch(ownerDashboard, /preferredPlanTier|choosePopupPlan/)
 })
 
 test('all 18 cohort and plan prices match the requested fixed server schedule', async () => {
@@ -178,7 +180,8 @@ test('billing period selector uses the shared select and updates from server quo
 
   assert.match(ownerBilling, /<SelectField className="field-input" aria-label="Billing period"/)
   assert.match(ownerBilling, /setBillingTerm\(Number\(event\.target\.value\)\)/)
-  assert.match(ownerBilling, /getBillingPlanQuote\(state\.offers, cohortType, plan\.account_type, billingTerm\)/)
+  assert.match(ownerBilling, /p_billing_term_months: billingTerm/)
+  assert.match(ownerBilling, /supabase\.rpc\('get_shop_renewal_quote'/)
   for (const option of ['1 Month', '6 Months', '12 Months']) assert.ok(ownerBilling.includes(option))
   assert.deepEqual([1, 6, 12].map((term) => getBillingPlanQuote([plan], 'founding', 'shop', term)?.quoted_amount), [499, 2745, 5489])
   assert.deepEqual([1, 6, 12].map((term) => getBillingPlanQuote([plan], 'standard', 'shop', term)?.quoted_amount), [699, 3775, 7130])
@@ -222,5 +225,119 @@ test('trial and active billing status render different subscription actions', ()
   assert.equal(trial.showTrialReminder, false)
   assert.match(active.statusLabel, /Active until 30 Jun 2027 · Paid ₹2,745/)
   assert.equal(active.showPaymentAction, false)
-  assert.equal(active.showTrialReminder, false)
+})
+
+test('renewal gap begins the day after expiry and catch-up uses daily pro-rata', () => {
+  const expiredAt = '2026-12-21T18:00:00.000Z'
+  assert.equal(getRenewalGapDays(expiredAt, new Date('2026-12-21T17:00:00.000Z')), 0)
+  assert.equal(getRenewalGapDays(expiredAt, new Date('2026-12-22T00:00:00.000Z')), 1)
+  assert.equal(getRenewalGapDays(expiredAt, new Date('2026-12-25T10:00:00.000Z')), 4)
+  assert.equal(getRenewalCatchupAmount(499, 4), 67)
+  assert.equal(getRenewalCatchupAmount(0, 7), 0)
+})
+
+test('renewal preview combines catch-up and term price and starts a fresh term after expiry', async () => {
+  const [sql, ownerBilling] = await Promise.all([
+    readFile(lockedRenewalMigrationUrl, 'utf8'),
+    readFile(ownerBillingUrl, 'utf8'),
+  ])
+  const quoteStart = sql.indexOf('create or replace function public.get_shop_renewal_quote')
+  const quoteEnd = sql.indexOf('create or replace function public.submit_billing_payment', quoteStart)
+  const quoteFunction = sql.slice(quoteStart, quoteEnd)
+  const expiredAt = '2026-12-21T18:00:00.000Z'
+  const now = new Date('2026-12-25T10:00:00.000Z')
+  const gapDays = getRenewalGapDays(expiredAt, now)
+  const catchupAmount = getRenewalCatchupAmount(499, gapDays)
+  const termAmount = 2745
+
+  assert.equal(gapDays, 4)
+  assert.equal(catchupAmount + termAmount, 2812)
+  assert.equal(getApprovedPeriodEnd(null, now, 6), '2027-06-25T10:00:00.000Z')
+  assert.match(quoteFunction, /when v_expired_at is not null then statement_timestamp\(\)/i)
+  assert.match(quoteFunction, /'combined_total',\s*v_price\.quoted_amount \+ v_catchup_amount/i)
+  assert.match(quoteFunction, /'valid_until',\s*v_valid_until/i)
+  assert.match(ownerBilling, /label=\{`Missed-period charge/)
+  assert.match(ownerBilling, /-month subscription charge/)
+  assert.match(ownerBilling, /label="Total to pay now"/)
+  assert.match(ownerBilling, /label="Plan valid until \(estimated\)"/)
+  assert.match(ownerBilling, /Special rate for the first 10 businesses/)
+  assert.match(ownerBilling, /Total to pay now = subscription charge/)
+  assert.match(ownerBilling, /You save .* compared to the regular price/)
+})
+
+test('renewal quote, expiry cron, plan lock, attendance exception, and QR panel are server enforced', async () => {
+  const [sql, ownerBilling, workerAuth] = await Promise.all([
+    readFile(lockedRenewalMigrationUrl, 'utf8'),
+    readFile(ownerBillingUrl, 'utf8'),
+    readFile(workerAuthUrl, 'utf8'),
+  ])
+  const [submitFunction, approvalFunction] = [
+    sql.slice(sql.indexOf('create or replace function public.submit_billing_payment'), sql.indexOf('create or replace function public.review_billing_payment')),
+    sql.slice(sql.indexOf('create or replace function public.review_billing_payment'), sql.indexOf('create or replace function public.expire_due_billing_subscriptions')),
+  ]
+
+  assert.match(sql, /plan_locked_at timestamptz/)
+  assert.match(sql, /billing_cohort text not null/)
+  assert.match(sql, /public\.billing_require_super_admin\(\)/)
+  assert.match(sql, /\(v_now at time zone 'Asia\/Kolkata'\)::date\s*-\s*\(v_expired_at at time zone 'Asia\/Kolkata'\)::date/)
+  assert.match(sql, /round\(\(v_monthly_price \/ 30\) \* v_overdue_days, 0\)/)
+  assert.match(sql, /'overdue_days', v_overdue_days/)
+  assert.match(sql, /'overdue_months', v_overdue_months/)
+  assert.match(sql, /'combined_total', v_price\.quoted_amount \+ v_catchup_amount/)
+  assert.match(sql, /'valid_until', v_valid_until/)
+  assert.match(submitFunction, /p_plan_tier is distinct from shop\.account_type/)
+  assert.match(submitFunction, /get_shop_renewal_quote/)
+  assert.match(approvalFunction, /shop\.account_type/)
+  assert.match(approvalFunction, /payment\.catchup_amount/)
+  assert.match(approvalFunction, /greatest\(clock_timestamp\(\), coalesce\(shop\.current_period_end, clock_timestamp\(\)\)\)/)
+  assert.match(sql, /trial_ends_at <= statement_timestamp\(\)[\s\S]*?set billing_status = 'expired',\s*plan_status = 'expired'/)
+  assert.match(sql, /attendance_allowed', shop\.billing_status not in \('suspended', 'pending_delete'\)/)
+  assert.match(sql, /create or replace function public\.expire_due_billing_subscriptions/)
+  assert.match(sql, /tallygo_expire_billing_subscriptions/)
+  assert.equal((workerAuth.match(/if \(!isWorkerAttendanceAllowed\(/g) || []).length, 4)
+  assert.match(ownerBilling, /get_shop_renewal_quote/)
+  assert.match(ownerBilling, /const quoteReady = renewalQuoteResult\?\.key === quoteRequestKey/)
+  assert.match(ownerBilling, /const quoteLoading = mode === 'page' && Boolean\(shopId\) && !quoteReady/)
+  assert.match(ownerBilling, /Scan &amp; Pay here/)
+  assert.match(ownerBilling, /VITE_PAYMENT_QR_IMAGE_URL/)
+  assert.match(ownerBilling, /const defaultQr = `\$\{import\.meta\.env\.BASE_URL\}payment-qr\.jpeg`/)
+  assert.match(ownerBilling, /Payment QR will appear here when configured\./)
+  assert.match(ownerBilling, /The billing database migrations are not deployed yet/)
+  assert.ok(ownerBilling.indexOf('<PaymentInstructions instructions={instructions}') < ownerBilling.indexOf('{paymentFormOpen && canSubmit &&'))
+  assert.match(ownerBilling, /Projected valid until/)
+  assert.match(ownerBilling, /setPaymentDate\(getIndiaDate\(\)\); setPaymentFormOpen\(true\)/)
+  assert.match(ownerBilling, /<DatePicker[\s\S]*?label="Payment date"[\s\S]*?max=\{getIndiaDate\(\)\}/)
+  assert.doesNotMatch(ownerBilling, /type="date"/)
+  const datePicker = await readFile(new URL('../src/components/ui/ProfessionalCalendar.jsx', import.meta.url), 'utf8')
+  assert.match(datePicker, /label \? `\$\{label\}: \$\{dateLabel\(value\)\}`/)
+  assert.match(datePicker, /const popoverHeight = popoverRef\.current\.scrollHeight/)
+})
+
+test('staging migrations are repeatable and worker access denies disabled or restricted workspaces', async () => {
+  const [offersMigration, lifecycleMigration, workerAuth, viteConfig] = await Promise.all([
+    readFile(new URL('../supabase/migrations/202612250001_per_plan_founding_slots.sql', import.meta.url), 'utf8'),
+    readFile(lockedRenewalMigrationUrl, 'utf8'),
+    readFile(workerAuthUrl, 'utf8'),
+    readFile(new URL('../vite.config.js', import.meta.url), 'utf8'),
+  ])
+
+  assert.match(offersMigration, /create or replace function public\.get_public_billing_offers/i)
+  assert.match(lifecycleMigration, /add column if not exists/i)
+  assert.match(lifecycleMigration, /drop constraint if exists/i)
+  assert.match(lifecycleMigration, /create or replace function public\.expire_due_billing_subscriptions/i)
+  assert.match(lifecycleMigration, /for job_id in select jobid from cron\.job where jobname = 'tallygo_expire_billing_subscriptions'[\s\S]*?cron\.unschedule\(job_id\)[\s\S]*?cron\.schedule\(/i)
+  assert.match(workerAuth, /if \(!worker \|\| !worker\.is_active\)/)
+  assert.match(workerAuth, /!\['suspended', 'pending_delete'\]\.includes\(state\.billing_status \|\| state\.effective_status\)/)
+  assert.match(viteConfig, /includeAssets: \[[^\]]*'payment-qr\.jpeg'/)
+})
+
+test('attendance recorded during expiry remains in the owner history after access returns', async () => {
+  const [dashboard, workerAuth] = await Promise.all([
+    readFile(ownerDashboardUrl, 'utf8'),
+    readFile(workerAuthUrl, 'utf8'),
+  ])
+
+  assert.match(workerAuth, /if \(!isWorkerAttendanceAllowed\(attendanceBillingState\)\)/)
+  assert.match(dashboard, /fetchAllRows\(\(\) => supabase\.from\('attendance'\)\.select\('\*'\)\.eq\('shop_id', ownerShop\.id\)\.lte\('att_date', monthEnd\)/)
+  assert.match(dashboard, /setAttendance\(attendanceRows \|\| \[\]\)/)
 })

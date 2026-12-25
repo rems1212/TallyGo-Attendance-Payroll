@@ -4,8 +4,10 @@ import { useAuth } from '../../auth/useAuth'
 import CodexLogo from '../../components/brand/CodexLogo'
 import Icon from '../../components/ui/Icon'
 import ListPagination from '../../components/ui/ListPagination'
+import SelectField from '../../components/ui/SelectField'
 import RecoveryFactorSettings from './RecoveryFactorSettings'
 import SuperAdminBilling from './SuperAdminBilling'
+import SuperAdminPaymentStatements from './SuperAdminPaymentStatements'
 import StatusModal from '../../components/ui/StatusModal'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import { paginateItems } from '../../utils/listFilters'
@@ -22,6 +24,7 @@ const navigation = [
   { id: 'overview', label: 'Overview', icon: 'dashboard' },
   { id: 'workspaces', label: 'Workspaces', icon: 'store' },
   { id: 'billing', label: 'Billing & lifecycle', icon: 'wallet' },
+  { id: 'payment-statements', label: 'Payment statements', icon: 'download' },
   { id: 'activity', label: 'Audit log', icon: 'clock' },
   { id: 'security', label: 'Security & recovery', icon: 'shield' },
 ]
@@ -30,6 +33,7 @@ const sectionInfo = {
   overview: ['Platform overview', 'A high-level view of TallyGo workspaces and access.'],
   workspaces: ['Workspaces', 'Review workspace access and manage trial status.'],
   billing: ['Billing & lifecycle', 'Review UTR submissions and manage workspace subscription access.'],
+  'payment-statements': ['Payment statements', 'Review and download organisation payment history.'],
   activity: ['Audit log', 'A record of Super Admin workspace access changes.'],
   security: ['Security & recovery', 'Manage recovery factors for your Super Admin account.'],
 }
@@ -190,6 +194,7 @@ export default function SuperAdminDashboard() {
   const navigate = useNavigate()
   const { session, logoutOwner } = useAuth()
   const [section, setSection] = useState('overview')
+  const [paymentStatementsOpen, setPaymentStatementsOpen] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [shops, setShops] = useState([])
@@ -285,6 +290,7 @@ export default function SuperAdminDashboard() {
     [shops, metricDetails],
   )
   const currentSection = navigation.find((item) => item.id === section) || navigation[0]
+  const currentNavigationId = paymentStatementsOpen ? 'payment-statements' : section
   const [title, description] = sectionInfo[section] || sectionInfo.overview
 
   function showMetricDetails(metric) {
@@ -373,20 +379,30 @@ export default function SuperAdminDashboard() {
           <span
             className={`owner-sidebar-indicator ${sidebarCollapsed ? 'lg:hidden' : ''}`}
             aria-hidden="true"
-            style={{ transform: `translateY(${Math.max(navigation.findIndex((item) => item.id === section), 0) * 48}px)` }}
+            style={{ transform: `translateY(${Math.max(navigation.findIndex((item) => item.id === currentNavigationId), 0) * 48}px)` }}
           />
           <nav className="space-y-1" aria-label="Super Admin sections">
             {navigation.map((item, index) => (
               <button
                 type="button"
                 key={item.id}
-                onClick={() => navigateTo(item.id)}
-                aria-current={section === item.id ? 'page' : undefined}
+                onClick={() => {
+                  if (item.id === 'payment-statements') {
+                    setPaymentStatementsOpen(true)
+                    setMobileNavOpen(false)
+                    setSelectedShop(null)
+                  } else {
+                    navigateTo(item.id)
+                  }
+                }}
+                aria-current={currentNavigationId === item.id ? 'page' : undefined}
+                aria-haspopup={item.id === 'payment-statements' ? 'dialog' : undefined}
+                aria-expanded={item.id === 'payment-statements' ? paymentStatementsOpen : undefined}
                 title={sidebarCollapsed ? item.label : undefined}
                 style={{ '--item-index': index }}
-                className={`owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''} ${section === item.id ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
+                className={`owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''} ${currentNavigationId === item.id ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
               >
-                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-current transition-all duration-300 ${section === item.id ? 'owner-sidebar-icon-active bg-cobalt text-white' : ''}`}>
+                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-current transition-all duration-300 ${currentNavigationId === item.id ? 'owner-sidebar-icon-active bg-cobalt text-white' : ''}`}>
                   <Icon name={item.icon} size={18} />
                 </span>
                 <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{item.label}</span>
@@ -410,14 +426,6 @@ export default function SuperAdminDashboard() {
               className="grid h-10 w-10 shrink-0 place-items-center rounded-control border border-slate-200 bg-white text-slate-600 lg:hidden"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open navigation"
-            >
-              <Icon name="sidebar" size={19} />
-            </button>
-            <button
-              type="button"
-              className="hidden h-10 w-10 shrink-0 place-items-center rounded-control border border-slate-200 bg-white text-slate-600 lg:grid"
-              onClick={() => setSidebarCollapsed((value) => !value)}
-              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
               <Icon name="sidebar" size={19} />
             </button>
@@ -446,7 +454,7 @@ export default function SuperAdminDashboard() {
               <p className="mt-1 max-w-2xl text-sm text-slate-600">{description}</p>
             </div>
             {section === 'workspaces' && (
-              <button type="button" className="btn-secondary min-h-10 shrink-0 px-4" onClick={refreshWorkspaces} disabled={loading}>
+              <button type="button" className="btn-secondary h-9 min-h-9 shrink-0 px-3 text-sm" onClick={refreshWorkspaces} disabled={loading}>
                 <Icon name="clock" size={17} />
                 {loading ? 'Refreshing…' : 'Refresh'}
               </button>
@@ -575,7 +583,7 @@ export default function SuperAdminDashboard() {
                     placeholder="Search name, type, or owner ID"
                   />
                   <label className="sr-only" htmlFor="workspace-status">Filter by access status</label>
-                  <select id="workspace-status" className="field-input min-h-11" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setWorkspacePage(1) }}>
+                  <SelectField id="workspace-status" className="field-input min-h-11" aria-label="Filter by access status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setWorkspacePage(1) }}>
                     <option value="all">All statuses</option>
                     <option value="active">Active</option>
                     <option value="trial">Trial</option>
@@ -583,7 +591,7 @@ export default function SuperAdminDashboard() {
                     <option value="expired">Expired</option>
                     <option value="suspended">Suspended</option>
                     <option value="pending_delete">Deletion pending</option>
-                  </select>
+                  </SelectField>
                 </div>
               </div>
               {loading ? (
@@ -660,7 +668,7 @@ export default function SuperAdminDashboard() {
                   <h2 className="font-heading text-lg font-bold text-obsidian">Workspace status history</h2>
                   <p className="mt-1 text-sm text-slate-500">Search and filter the latest 100 status and trial changes.</p>
                 </div>
-                <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+                <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
                   <input
                     className="field-input min-h-10"
                     aria-label="Search audit history"
@@ -668,7 +676,7 @@ export default function SuperAdminDashboard() {
                     value={auditSearch}
                     onChange={(event) => { setAuditSearch(event.target.value); setAuditPage(1) }}
                   />
-                  <select
+                  <SelectField
                     className="field-input min-h-10"
                     aria-label="Filter audit history"
                     value={auditFilter}
@@ -677,8 +685,8 @@ export default function SuperAdminDashboard() {
                     <option value="all">All changes</option>
                     <option value="status">Access changes</option>
                     <option value="trial">Trial changes</option>
-                  </select>
-                  <button type="button" className="btn-secondary min-h-10 px-4" onClick={() => refreshAudit(100)} disabled={auditLoading}>
+                  </SelectField>
+                  <button type="button" className="btn-secondary h-9 min-h-9 px-3 text-sm" onClick={() => refreshAudit(100)} disabled={auditLoading}>
                     {auditLoading ? 'Refreshing…' : 'Refresh'}
                   </button>
                 </div>
@@ -782,6 +790,15 @@ export default function SuperAdminDashboard() {
             </div>
           </aside>
         </div>
+      )}
+
+      {paymentStatementsOpen && (
+        <SuperAdminPaymentStatements
+          organizations={shops}
+          organizationsLoading={loading}
+          organizationsError={loadError}
+          onClose={() => setPaymentStatementsOpen(false)}
+        />
       )}
 
       <StatusModal

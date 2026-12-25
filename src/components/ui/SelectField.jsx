@@ -8,6 +8,7 @@ export default function SelectField({
   className = 'field-input',
   disabled = false,
   required = false,
+  id,
   'aria-label': ariaLabel,
 }) {
   const [open, setOpen] = useState(false)
@@ -105,6 +106,7 @@ export default function SelectField({
     <div ref={rootRef} className="relative w-full">
       <button
         type="button"
+        id={id}
         className={`${className} flex items-center justify-between gap-3 text-left disabled:cursor-not-allowed disabled:opacity-55`}
         onClick={() => setOpen((current) => !current)}
         onKeyDown={(event) => {
