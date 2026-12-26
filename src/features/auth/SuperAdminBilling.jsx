@@ -3,19 +3,16 @@ import Icon from '../../components/ui/Icon'
 import ListPagination from '../../components/ui/ListPagination'
 import SelectField from '../../components/ui/SelectField'
 import { supabase } from '../../lib/supabase'
+import usePublicBillingOffers from '../../hooks/usePublicBillingOffers'
 import { getFunctionErrorMessage } from '../../utils/functionError'
 import {
   filterBillingAuditEntries,
   getBillingSetupStatus,
   hasBillingConfigChanges,
 } from '../../utils/superAdminBilling'
+import { isFoundingEligibleForPlan } from '../../utils/billing'
 
 const pageSize = 10
-const initialConfig = {
-  payment_instructions: '',
-  support_contact: '',
-}
-
 function formatCurrency(value) {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
@@ -128,8 +125,7 @@ export default function SuperAdminBilling() {
   const [payments, setPayments] = useState([])
   const [deletionJobs, setDeletionJobs] = useState([])
   const [auditEntries, setAuditEntries] = useState([])
-  const [catalog, setCatalog] = useState(null)
-  const [config, setConfig] = useState(initialConfig)
+  const [config, setConfig] = useState(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [lastUpdated, setLastUpdated] = useState(null)
@@ -145,6 +141,11 @@ export default function SuperAdminBilling() {
   const [auditPage, setAuditPage] = useState(1)
   const [review, setReview] = useState(null)
   const [lifecycleAction, setLifecycleAction] = useState(null)
+  const { catalog, error: catalogError, refresh: refreshCatalog } = usePublicBillingOffers()
+  const savedConfig = getEditableConfig(catalog)
+  const editableConfig = config || savedConfig
+  const configChanged = config !== null && hasBillingConfigChanges(config, savedConfig)
+  const setupStatus = getBillingSetupStatus(editableConfig)
 
   const refreshData = useCallback(async () => {
     setLoading(true)
@@ -155,12 +156,11 @@ export default function SuperAdminBilling() {
         supabase.rpc('list_super_admin_payment_queue'),
         supabase.rpc('list_super_admin_deletion_jobs'),
         supabase.rpc('list_super_admin_billing_audit', { p_limit: 100 }),
-        supabase.rpc('get_public_billing_offers'),
       ])
       const firstError = results.find((result) => result.error)?.error
       if (firstError) throw firstError
 
-      const [shopsResult, paymentsResult, jobsResult, auditResult, catalogResult] = results
+      const [shopsResult, paymentsResult, jobsResult, auditResult] = results
       setOrganizations(Array.isArray(shopsResult.data) ? shopsResult.data.map((organization) => ({
         ...organization,
         plan_status: organization.effective_status,
@@ -170,9 +170,6 @@ export default function SuperAdminBilling() {
       setDeletionJobs(Array.isArray(jobsResult.data) ? jobsResult.data : [])
       setDeletionPage(1)
       setAuditEntries(Array.isArray(auditResult.data) ? auditResult.data : [])
-      const nextCatalog = catalogResult.data || null
-      setCatalog(nextCatalog)
-      setConfig(getEditableConfig(nextCatalog))
       setLastUpdated(new Date())
     } catch (caughtError) {
       setError(caughtError?.message || 'Unable to load billing controls.')
@@ -258,11 +255,15 @@ export default function SuperAdminBilling() {
     const result = await invokeRpc('update_billing_offer_config', {
       p_config: {
         founding_slots_total: 10,
-        payment_instructions: config.payment_instructions.trim(),
-        support_contact: config.support_contact.trim(),
+        payment_instructions: editableConfig.payment_instructions.trim(),
+        support_contact: editableConfig.support_contact.trim(),
       },
     }, 'Billing offer settings saved.')
-    if (result) setAuditPage(1)
+    if (result) {
+      setAuditPage(1)
+      setConfig(null)
+      refreshCatalog()
+    }
   }
 
   async function reviewPaymentSubmission() {
@@ -354,10 +355,7 @@ export default function SuperAdminBilling() {
     if (result) setLifecycleAction(null)
   }
 
-  const remainingSlots = catalog ? Math.max(0, catalog.founding_slots_total - catalog.founding_slots_claimed) : 0
-  const savedConfig = getEditableConfig(catalog)
-  const configChanged = hasBillingConfigChanges(config, savedConfig)
-  const setupStatus = getBillingSetupStatus(config)
+  const openFoundingPlans = catalog?.plans?.filter(isFoundingEligibleForPlan) || []
   const billingSections = [
     { id: 'billing-setup', label: 'Pricing & setup' },
     { id: 'billing-workspaces', label: `Workspaces (${filteredOrganizations.length})` },
@@ -394,33 +392,44 @@ export default function SuperAdminBilling() {
           <div className="min-w-0">
             <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-blue-700">Billing configuration</p>
             <h2 className="mt-1 text-lg font-extrabold text-obsidian">Server-backed pricing &amp; payment instructions</h2>
-            <p className="mt-1 text-sm text-slate-600">First 10 approved subscriptions use the founding price cohort.</p>
+            <p className="mt-1 text-sm text-slate-600">The first 10 organizations per plan are allocated Founding pricing at registration.</p>
           </div>
           <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
             {catalog && (
-              <span className={`rounded-full border px-3 py-1 text-xs font-bold ${remainingSlots === 0 ? 'border-slate-200 bg-slate-100 text-slate-700' : remainingSlots <= 2 ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
-                {remainingSlots === 0 ? 'Founding slots full' : `${remainingSlots} founding slot${remainingSlots === 1 ? '' : 's'} remaining`}
+              <span className={`rounded-full border px-3 py-1 text-xs font-bold ${openFoundingPlans.length === 0 ? 'border-slate-200 bg-slate-100 text-slate-700' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
+                {openFoundingPlans.length === 0
+                  ? 'All plan offers are closed'
+                  : `Founding offers open on ${openFoundingPlans.length} plan${openFoundingPlans.length === 1 ? '' : 's'}`}
               </span>
             )}
-            <button type="button" className="btn-secondary h-9 min-h-9 px-3 text-sm" disabled={loading || busy || configChanged} onClick={() => void refreshData()} title={configChanged ? 'Save or discard the draft before refreshing.' : undefined}>
+            <button type="button" className="btn-secondary h-9 min-h-9 px-3 text-sm" disabled={loading || busy || configChanged} onClick={() => { void refreshData(); refreshCatalog() }} title={configChanged ? 'Save or discard the draft before refreshing.' : undefined}>
               {loading ? 'Refreshing…' : 'Refresh billing'}
             </button>
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-          {catalog
-            ? <span>{Number(catalog.founding_slots_claimed) || 0} of 10 approved slots claimed</span>
+          {catalog?.plans?.length
+            ? catalog.plans.map((plan) => (
+              <span key={plan.account_type}>
+                {plan.account_type}: {Number(plan.founding_slots_claimed) || 0}/10 allocated
+              </span>
+            ))
             : <span>{loading ? 'Checking founding-slot availability…' : 'Founding-slot availability is unavailable.'}</span>}
           {lastUpdated && <span>Last refreshed {formatDate(lastUpdated, true)}</span>}
           {configChanged && <span className="font-bold text-amber-700">Unsaved changes</span>}
         </div>
-        {catalog && remainingSlots === 0 ? (
-          <p className="mt-3 rounded-control border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700" role="status">
-            All founding slots are claimed. New eligible submissions use Standard pricing.
+        {catalogError && (
+          <p className="mt-3 rounded-control border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+            {catalogError}
           </p>
-        ) : catalog && remainingSlots <= 2 && (
+        )}
+        {catalog && openFoundingPlans.length === 0 ? (
+          <p className="mt-3 rounded-control border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700" role="status">
+            Every plan’s Founding offer is closed. New registrations use the Standard price for their selected plan.
+          </p>
+        ) : catalog && openFoundingPlans.length > 0 && (
           <p className="mt-3 rounded-control border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
-            Only {remainingSlots} founding slot{remainingSlots === 1 ? '' : 's'} remain. The server verifies availability when a payment is approved.
+            Each plan closes independently at 10 allocations. Founding rates already locked to existing workspaces remain available for their eligible renewals.
           </p>
         )}
 
@@ -429,6 +438,11 @@ export default function SuperAdminBilling() {
             <div className="rounded-xl border border-slate-200 p-4" key={plan.account_type}>
               <h3 className="font-bold capitalize text-obsidian">{plan.account_type}</h3>
               <p className="mt-1 text-xs text-slate-500">{plan.worker_band} workers</p>
+              <p className={`mt-2 rounded-control px-2.5 py-1.5 text-xs font-bold ${isFoundingEligibleForPlan(plan) ? 'bg-amber-50 text-amber-900' : 'bg-slate-100 text-slate-700'}`}>
+                {isFoundingEligibleForPlan(plan)
+                  ? `${plan.founding_slots_remaining} of 10 Founding slots remain`
+                  : 'Founding offer closed · Standard price now applies'}
+              </p>
               <div className="mt-3 space-y-3">
                 {[1, 6, 12].map((months) => {
                   const founding = plan.term_prices?.find((price) => price.cohort_type === 'founding' && Number(price.billing_term_months) === months)
@@ -436,8 +450,10 @@ export default function SuperAdminBilling() {
                   return (
                     <div className="border-t border-slate-100 pt-3 first:border-0 first:pt-0" key={months}>
                       <p className="text-xs font-bold text-slate-700">{months} {months === 1 ? 'month' : 'months'}</p>
-                      <p className="mt-1 text-xs text-slate-600">Founding: <strong className="text-obsidian">{formatCurrency(founding?.quoted_amount)}</strong>{Number(founding?.discount_amount) > 0 ? ` · Save ${formatCurrency(founding.discount_amount)}` : ''}</p>
-                      <p className="mt-1 text-xs text-slate-600">Standard: <strong className="text-obsidian">{formatCurrency(standard?.quoted_amount)}</strong>{Number(standard?.discount_amount) > 0 ? ` · Save ${formatCurrency(standard.discount_amount)}` : ''}</p>
+                      {isFoundingEligibleForPlan(plan) && (
+                        <p className="mt-1 text-xs text-slate-600">Founding currently available: <strong className="text-obsidian">{formatCurrency(founding?.quoted_amount)}</strong>{Number(founding?.discount_amount) > 0 ? ` · Save ${formatCurrency(founding.discount_amount)}` : ''}</p>
+                      )}
+                      <p className="mt-1 text-xs text-slate-600">{isFoundingEligibleForPlan(plan) ? 'Standard:' : 'Current price:'} <strong className="text-obsidian">{formatCurrency(standard?.quoted_amount)}</strong>{Number(standard?.discount_amount) > 0 ? ` · Save ${formatCurrency(standard.discount_amount)}` : ''}</p>
                     </div>
                   )
                 })}
@@ -450,10 +466,10 @@ export default function SuperAdminBilling() {
         <div className="mt-5 grid gap-5 lg:grid-cols-2">
           <div className="space-y-4">
             <FormField label="Support contact" hint="Shown to owners in billing and blocked-account notices. Use a public business contact only.">
-              <input className="input min-h-10 w-full" maxLength={200} value={config.support_contact} onChange={(event) => setConfig((current) => ({ ...current, support_contact: event.target.value }))} />
+              <input className="input min-h-10 w-full" maxLength={200} value={editableConfig.support_contact} disabled={busy || loading || !catalog} onChange={(event) => setConfig((current) => ({ ...(current || savedConfig), support_contact: event.target.value }))} />
             </FormField>
             <FormField label="UPI / bank payment instructions" hint="Manual payment instructions only. Do not enter passwords, bank login details, API keys, or other secrets.">
-              <textarea className="input min-h-28 w-full resize-y py-2" maxLength={2000} value={config.payment_instructions} onChange={(event) => setConfig((current) => ({ ...current, payment_instructions: event.target.value }))} />
+              <textarea className="input min-h-28 w-full resize-y py-2" maxLength={2000} value={editableConfig.payment_instructions} disabled={busy || loading || !catalog} onChange={(event) => setConfig((current) => ({ ...(current || savedConfig), payment_instructions: event.target.value }))} />
             </FormField>
             <p className="rounded-control border border-blue-100 bg-blue-50 p-3 text-xs leading-5 text-blue-900">
               No payment gateway is connected. Owners pay using the public instructions above and submit a UTR for manual verification. Plan prices and submitted quotes remain server-authoritative.
@@ -463,7 +479,7 @@ export default function SuperAdminBilling() {
                 {busy ? 'Saving…' : configChanged ? 'Save billing settings' : 'No changes to save'}
               </button>
               {configChanged && (
-                <button type="button" className="btn-secondary min-h-10 px-4" disabled={busy || loading} onClick={() => setConfig(savedConfig)}>
+                <button type="button" className="btn-secondary min-h-10 px-4" disabled={busy || loading} onClick={() => setConfig(null)}>
                   Discard changes
                 </button>
               )}
@@ -486,11 +502,11 @@ export default function SuperAdminBilling() {
             <div className="mt-4 space-y-4 border-t border-slate-200 pt-4 text-sm">
               <div>
                 <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Payment instructions</p>
-                <p className="mt-1 whitespace-pre-wrap break-words text-slate-800">{config.payment_instructions.trim() || 'Payment instructions are being configured.'}</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-slate-800">{editableConfig.payment_instructions.trim() || 'Payment instructions are being configured.'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Support contact</p>
-                <p className="mt-1 break-words text-slate-800">{config.support_contact.trim() || 'Support contact is not configured yet.'}</p>
+                <p className="mt-1 break-words text-slate-800">{editableConfig.support_contact.trim() || 'Support contact is not configured yet.'}</p>
               </div>
             </div>
           </aside>

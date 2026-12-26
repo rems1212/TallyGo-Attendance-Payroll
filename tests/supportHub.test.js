@@ -59,8 +59,25 @@ test('support snapshots contain only safe metadata and exclude credentials', () 
   assert.equal(unsafe.error_code, null)
   assert.equal(unsafe.org_name_if_safe, null)
   assert.equal(unsafe.app_version, 'unknown')
+  for (const sensitiveName of [
+    'password reset',
+    'session 729104',
+    'jwt token',
+    'cookie value',
+    'abcd-1234-efgh',
+    'unknown-secret-9f8a2c71',
+  ]) {
+    assert.equal(createErrorSnapshot({
+      orgName: sensitiveName,
+      timestamp: '2026-12-26T12:00:00.000Z',
+    }).org_name_if_safe, null, sensitiveName)
+  }
   assert.equal(createErrorSnapshot({
     errorCode: '123456',
+    timestamp: '2026-12-26T12:00:00.000Z',
+  }).error_code, null)
+  assert.equal(createErrorSnapshot({
+    errorCode: 'UNEXPECTED_SECRET_CODE',
     timestamp: '2026-12-26T12:00:00.000Z',
   }).error_code, null)
   assert.throws(() => createErrorSnapshot({
@@ -82,7 +99,7 @@ test('support contact URLs target the configured channels and prefill the safe s
 
   assert.equal(whatsApp.origin + whatsApp.pathname, 'https://wa.me/916355293096')
   assert.match(whatsApp.searchParams.get('text'), new RegExp(snapshot.ref_id))
-  assert.match(whatsApp.searchParams.get('text'), /Worker attendance stays safe/)
+  assert.match(whatsApp.searchParams.get('text'), /Do not add passwords, tokens, cookies, secrets, or payment details/)
   assert.equal(email.protocol, 'mailto:')
   assert.equal(email.pathname, SUPPORT_EMAIL)
   assert.match(email.searchParams.get('body'), new RegExp(snapshot.ref_id))
@@ -166,6 +183,16 @@ test('policy reducer opens each policy and returns to the hub', async () => {
 
   try {
     const { supportPolicies, supportViewReducer } = await server.ssrLoadModule('/src/components/support/supportPolicies.js')
+    const policyText = Object.values(supportPolicies)
+      .flatMap((policy) => policy.sections.map((section) => section.body))
+      .join(' ')
+    assert.match(policyText, /first 10 organizations per plan tier to register/i)
+    assert.match(policyText, /Billing renewal or an API interruption does not by itself erase attendance already saved/)
+    assert.match(policyText, /Offline check-in drafts are stored in this browser’s local storage/)
+    assert.match(policyText, /does not provide background sync while closed/)
+    assert.match(policyText, /shop_is_operational/)
+    assert.match(policyText, /does not define refund eligibility or a refund workflow/)
+    assert.doesNotMatch(policyText, /authorized managers/i)
     for (const [policyId, policy] of Object.entries(supportPolicies)) {
       assert.equal(supportViewReducer(null, { type: 'open-policy', policyId }), policyId)
       assert.equal(supportViewReducer(policyId, { type: 'back' }), null)

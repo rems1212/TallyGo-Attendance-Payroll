@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getIndiaDate } from '../../utils/date'
-import { getBillingPresentation } from '../../utils/billing'
+import {
+  getBillingPresentation,
+  getPublicPlanPrice,
+  isFoundingEligibleForPlan,
+} from '../../utils/billing'
 import { DatePicker } from '../../components/ui/ProfessionalCalendar'
 import ListPagination from '../../components/ui/ListPagination'
 import SelectField from '../../components/ui/SelectField'
 import ErrorSupportCard from '../../components/support/ErrorSupportCard'
 import SupportHubTrigger from '../../components/support/SupportHubTrigger'
 import { supabase } from '../../lib/supabase'
+import usePublicBillingOffers from '../../hooks/usePublicBillingOffers'
 
 const paymentHistoryPageSize = 8
 
@@ -41,7 +46,7 @@ function StatusPill({ state, paidAmount }) {
 
 export function SubscriptionOffers({ catalog, selectedType }) {
   if (!catalog?.plans?.length) return null
-  const remaining = Number(catalog.founding_slots_remaining) || 0
+  const hasFoundingOffers = catalog.plans.some(isFoundingEligibleForPlan)
 
   return (
     <section className="rounded-card border border-blue-100 bg-white p-4 shadow-card sm:p-5" aria-label="Monthly subscription plans">
@@ -50,15 +55,16 @@ export function SubscriptionOffers({ catalog, selectedType }) {
           <h2 className="font-heading text-lg font-bold text-obsidian">Choose your TallyGo plan</h2>
           <p className="mt-1 text-sm text-slate-600">Every new workspace starts with a 10-day free trial. No payment gateway is used.</p>
         </div>
-        {remaining > 0 && (
+        {hasFoundingOffers && (
           <span className="rounded-full bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900">
-            First 10 onboardings / subscriptions only · {remaining} {remaining === 1 ? 'slot' : 'slots'} remaining
+            Founding pricing · first 10 organizations per plan
           </span>
         )}
       </div>
       <div className="grid items-stretch gap-3 md:grid-cols-3">
         {catalog.plans.map((plan) => {
           const selected = plan.account_type === selectedType
+          const foundingEligible = isFoundingEligibleForPlan(plan)
           return (
             <article
               className={`flex min-h-40 flex-col rounded-2xl border p-4 ${selected ? 'border-blue-300 bg-blue-50/60 ring-2 ring-blue-100' : 'border-slate-200 bg-white'}`}
@@ -73,11 +79,16 @@ export function SubscriptionOffers({ catalog, selectedType }) {
               </div>
               <div className="mt-auto pt-4">
                 <div className="flex min-h-6 items-baseline gap-2">
-                  {remaining > 0 && <span className="text-sm text-slate-400 line-through">{formatCurrency(plan.mrp_amount)}</span>}
+                  {foundingEligible && <span className="text-sm text-slate-400 line-through">{formatCurrency(plan.mrp_amount)}</span>}
                   <span className="font-heading text-2xl font-bold tabular-nums text-obsidian">
-                    {formatCurrency(remaining > 0 ? plan.founding_amount : plan.mrp_amount)}
+                    {formatCurrency(getPublicPlanPrice(plan))}
                   </span>
                 </div>
+                <span className="mt-1 block text-xs text-slate-500">
+                  {foundingEligible
+                    ? `${plan.founding_slots_remaining} Founding slot${Number(plan.founding_slots_remaining) === 1 ? '' : 's'} left for this plan`
+                    : 'Standard price · Founding offer full for this plan'}
+                </span>
                 <span className="mt-1 block text-xs text-slate-500">per month · 1-month trial included</span>
               </div>
             </article>
@@ -89,22 +100,7 @@ export function SubscriptionOffers({ catalog, selectedType }) {
 }
 
 export function SignupSubscriptionOffers({ selectedType }) {
-  const [catalog, setCatalog] = useState(null)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    let active = true
-    supabase.rpc('get_public_billing_offers')
-      .then(({ data, error: loadError }) => {
-        if (loadError) throw loadError
-        if (!active) return
-        setCatalog(data)
-      })
-      .catch((loadError) => {
-        if (active) setError(loadError?.message || 'Subscription plans are temporarily unavailable.')
-      })
-    return () => { active = false }
-  }, [])
+  const { catalog, error } = usePublicBillingOffers()
 
   return (
     <div className="mb-5">
@@ -118,26 +114,10 @@ export function SignupSubscriptionOffers({ selectedType }) {
 }
 
 export function SignupPlanSelectionModal({ open, selectedType, planSelected, onClose, onChoose, onFreeTrial }) {
-  const [catalog, setCatalog] = useState(null)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (!open) return undefined
-    let active = true
-    supabase.rpc('get_public_billing_offers')
-      .then(({ data, error: loadError }) => {
-        if (loadError) throw loadError
-        if (active) setCatalog(data)
-      })
-      .catch((loadError) => {
-        if (active) setError(loadError?.message || 'Subscription plans are temporarily unavailable.')
-      })
-    return () => { active = false }
-  }, [open])
+  const { catalog, error } = usePublicBillingOffers()
 
   if (!open) return null
-  const remaining = Number(catalog?.founding_slots_remaining) || 0
-  const claimedByPlan = catalog?.founding_slots_by_plan || {}
+  const hasFoundingOffers = catalog?.plans?.some(isFoundingEligibleForPlan) || false
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center overflow-y-auto bg-obsidian/55 p-3 backdrop-blur-sm sm:p-5" role="presentation">
@@ -158,13 +138,15 @@ export function SignupPlanSelectionModal({ open, selectedType, planSelected, onC
         </header>
 
         <div className="p-3.5 sm:p-5">
-          {remaining > 0 && (
+          {hasFoundingOffers && (
             <div className="mb-4 flex flex-col gap-1 rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p className="text-sm font-bold text-amber-950">First 10 Onboardings / Subscriptions</p>
-                <p className="mt-0.5 text-xs text-amber-800">Limited founding offer</p>
+                <p className="text-sm font-bold text-amber-950">First 10 organizations per plan</p>
+                <p className="mt-0.5 text-xs text-amber-800">Each plan closes when its own 10 slots are claimed.</p>
               </div>
-              <span className="w-fit rounded-full bg-white px-3 py-1.5 text-xs font-bold text-amber-950 shadow-sm">{remaining} of 10 slots remaining</span>
+              <span className="w-fit rounded-full bg-white px-3 py-1.5 text-xs font-bold text-amber-950 shadow-sm">
+                {catalog.plans.filter(isFoundingEligibleForPlan).length} plan{catalog.plans.filter(isFoundingEligibleForPlan).length === 1 ? '' : 's'} still open
+              </span>
             </div>
           )}
 
@@ -172,9 +154,8 @@ export function SignupPlanSelectionModal({ open, selectedType, planSelected, onC
             <div className="grid gap-3 md:grid-cols-3">
               {catalog.plans.map((plan) => {
                 const selected = planSelected && plan.account_type === selectedType
-                const amount = remaining > 0 ? plan.founding_amount : plan.mrp_amount
-                const planClaimed = Number(claimedByPlan[plan.account_type]) || 0
-                const planRemaining = remaining > 0 ? Math.max(0, 10 - planClaimed) : 0
+                const foundingEligible = isFoundingEligibleForPlan(plan)
+                const amount = getPublicPlanPrice(plan)
                 return (
                   <article
                     key={plan.account_type}
@@ -187,14 +168,18 @@ export function SignupPlanSelectionModal({ open, selectedType, planSelected, onC
                       </div>
                       {selected && <span className="rounded-full bg-cobalt px-2 py-1 text-[10px] font-bold text-white">Selected</span>}
                     </div>
-                    {remaining > 0 && (
+                    {foundingEligible ? (
                       <div className="mt-2.5 rounded-xl border border-amber-100 bg-amber-50 px-3 py-1.5 text-xs">
-                        <span className="font-bold text-amber-950">{planRemaining} slots remaining</span>
-                        {planClaimed > 0 && <span className="ml-1 text-amber-800">· {planClaimed} claimed</span>}
+                        <span className="font-bold text-amber-950">{plan.founding_slots_remaining} of 10 slots remaining</span>
+                        {Number(plan.founding_slots_claimed) > 0 && <span className="ml-1 text-amber-800">· {plan.founding_slots_claimed} claimed</span>}
+                      </div>
+                    ) : (
+                      <div className="mt-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-600">
+                        Founding offer closed · Standard price
                       </div>
                     )}
                     <div className="mt-auto pt-5">
-                      {remaining > 0 && <span className="block text-sm text-slate-400 line-through">{formatCurrency(plan.mrp_amount)}</span>}
+                      {foundingEligible && <span className="block text-sm text-slate-400 line-through">{formatCurrency(plan.mrp_amount)}</span>}
                       <span className="block font-heading text-3xl font-bold text-obsidian">{formatCurrency(amount)}</span>
                       <span className="mt-1 block text-xs text-slate-500">per month · 1-month trial included</span>
                     </div>
@@ -377,7 +362,7 @@ export default function OwnerBilling({
   const instructions = state.payment_instructions || 'Payment instructions are being configured. Contact support before making a payment.'
   const cohortType = state.billing_cohort || (state.is_founding_offer ? 'founding' : 'standard')
   const cohortRateLabel = cohortType === 'founding'
-    ? 'Special rate for first 10 businesses'
+    ? 'Founding rate · locked to this workspace'
     : 'Standard rate'
   const quoteReady = renewalQuoteResult?.key === quoteRequestKey
   const quoteLoading = mode === 'page' && Boolean(shopId) && !quoteReady
@@ -501,8 +486,8 @@ export default function OwnerBilling({
 
             {cohortType === 'founding' && (
               <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-                <p className="font-bold">Special rate for the first 10 businesses</p>
-                <p className="mt-1 text-xs">This rate is locked to your account and applies to eligible renewals.</p>
+                <p className="font-bold">Founding rate locked to your workspace</p>
+                <p className="mt-1 text-xs">This allocated rate continues to apply to eligible renewals even after the plan’s offer closes to new organizations.</p>
               </div>
             )}
 

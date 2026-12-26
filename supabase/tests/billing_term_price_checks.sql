@@ -33,6 +33,9 @@ discrepancies as (
 approval_rpc as (
   select coalesce(pg_get_functiondef(to_regprocedure('public.review_billing_payment(uuid, text, text)')), '') as definition
 ),
+registration_rpc as (
+  select coalesce(pg_get_functiondef(to_regprocedure('public.initialize_shop_billing_fields()')), '') as definition
+),
 violations(check_name, detail) as (
   select 'price_schedule', concat(cohort_type, '/', plan_tier, '/', billing_term_months, ': expected ', quoted_amount, ' / ', discount_amount, ' off')
   from discrepancies
@@ -48,11 +51,30 @@ violations(check_name, detail) as (
       and proargnames @> array['p_billing_term_months']
   )
   union all
-  select 'approval_rpc_policy', 'Approval must preserve Super Admin auth, validate prices, enforce the 10-slot cap, and apply the requested term.'
+  select 'per_plan_slot_state', 'Each plan must have one slot counter matching its allocation ledger.'
+  where (select count(*) from public.founding_offer_plan_slots) <> 3
+     or exists (
+       select 1
+       from public.founding_offer_plan_slots slots
+       where slots.claimed_count <> (
+         select count(*)::integer
+         from public.founding_offer_claims claims
+         where claims.plan_tier = slots.plan_tier
+       )
+     )
+  union all
+  select 'registration_slot_enforcement', 'Registration must lock the selected plan counter and conditionally cap it at 10 without using the legacy global counter.'
+  from registration_rpc
+  where definition not ilike '%founding_offer_plan_slots%'
+     or definition not ilike '%for update%'
+     or definition not ilike '%claimed_count < 10%'
+     or definition ilike '%if config.founding_slots_claimed <%'
+  union all
+  select 'approval_rpc_policy', 'Approval must preserve Super Admin auth, validate locked-cohort prices, and apply the requested term without a global eligibility cap.'
   from approval_rpc
   where definition not like '%billing_term_months%'
      or definition not like '%billing_plan_prices%'
-     or definition not like '%founding_slots_claimed >= 10%'
+     or definition not like '%shop.billing_cohort%'
      or definition not like '%billing_require_super_admin%'
      or definition not like '%make_interval%'
 )

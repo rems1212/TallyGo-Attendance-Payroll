@@ -204,7 +204,7 @@ export default function OwnerAuth({ mode }) {
         actionLabel={createdWorkspace ? 'Continue to login' : 'OK'}
         onAction={createdWorkspace ? () => { setNotice(''); navigate('/owner/login') } : () => setNotice('')}
       />
-      {isSignup && (
+      {isSignup && planModalOpen && (
         <SignupPlanSelectionModal
           open={planModalOpen}
           selectedType={businessType}

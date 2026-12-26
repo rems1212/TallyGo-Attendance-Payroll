@@ -91,6 +91,20 @@ export function getFoundingSlotsRemaining(total, claimed) {
   return Math.max(0, Number(total || 0) - Number(claimed || 0))
 }
 
+export function isFoundingEligibleForPlan(plan) {
+  return plan?.is_founding_offer_eligible === true
+    && Number.isFinite(Number(plan.founding_slots_remaining))
+    && Number(plan.founding_slots_remaining) > 0
+}
+
+export function getPublicOfferCohort(plan) {
+  return isFoundingEligibleForPlan(plan) ? 'founding' : 'standard'
+}
+
+export function getPublicPlanPrice(plan) {
+  return getPublicOfferCohort(plan) === 'founding' ? plan?.founding_amount : plan?.mrp_amount
+}
+
 export function getApprovedPeriodEnd(currentPeriodEnd, now = new Date(), termMonths = 1) {
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime()
   const existingEnd = timestamp(currentPeriodEnd)

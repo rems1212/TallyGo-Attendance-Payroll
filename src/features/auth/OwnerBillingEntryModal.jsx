@@ -1,6 +1,10 @@
 import { useEffect } from 'react'
 import Icon from '../../components/ui/Icon'
-import { getBillingPlanQuote } from '../../utils/billing'
+import {
+  getBillingPlanQuote,
+  getPublicOfferCohort,
+  isFoundingEligibleForPlan,
+} from '../../utils/billing'
 
 function formatCurrency(value) {
   return new Intl.NumberFormat('en-IN', {
@@ -92,8 +96,7 @@ export default function OwnerBillingEntryModal({
 
   const supportContact = state?.support_contact || 'TallyGo support contact is not configured yet.'
   const plans = state?.offers || []
-  const remaining = Math.max(0, Number(state?.founding_slots_remaining) || 0)
-  const cohort = state?.is_founding_offer || (state?.is_founding_offer_eligible && remaining > 0)
+  const cohort = state?.billing_cohort === 'founding' || state?.is_founding_offer === true
     ? 'founding'
     : 'standard'
   if (type === 'suspended') {
@@ -172,32 +175,39 @@ export default function OwnerBillingEntryModal({
   }
 
   if (type === 'founding-poster') {
+    const availablePlans = plans.filter(isFoundingEligibleForPlan)
+    if (availablePlans.length === 0) return null
     return (
       <ModalShell onClose={onClose} width="max-w-2xl">
         <ModalHeading
-          eyebrow="Limited founding offer"
-          title="First 10 Onboardings / Subscriptions Offer"
-          description="Choose a TallyGo plan built for your team. Founding prices are confirmed by the server when your payment is reviewed."
+          eyebrow="Limited per-plan offer"
+          title="First 10 Organizations Per Plan"
+          description="Founding prices are assigned at organization registration and are confirmed by the server."
           onClose={onClose}
         />
         <div className="p-4 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
             <div className="min-w-0">
-              <p className="font-bold text-amber-950">Founding offer · first 10 only</p>
-              <p className="mt-1 text-sm text-amber-900">Available to the first 10 approved organizations.</p>
+              <p className="font-bold text-amber-950">Founding offer · first 10 organizations per plan</p>
+              <p className="mt-1 text-sm text-amber-900">A plan switches to Standard pricing when its 10 allocations are claimed.</p>
             </div>
             <span className="shrink-0 rounded-full bg-white px-3 py-2 text-sm font-bold text-amber-950 shadow-sm">
-              {remaining} {remaining === 1 ? 'slot' : 'slots'} left
+              {availablePlans.length} plan{availablePlans.length === 1 ? '' : 's'} still open
             </span>
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            {plans.map((plan) => (
-              <div key={plan.account_type} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
-                <h3 className="font-heading text-base font-bold capitalize text-obsidian">{plan.account_type}</h3>
-                <p className="mt-1 text-xs text-slate-500">{plan.worker_band} workers</p>
-                <span className="mt-3 inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-800">Founding price</span>
-              </div>
-            ))}
+            {plans.map((plan) => {
+              const foundingEligible = isFoundingEligibleForPlan(plan)
+              return (
+                <div key={plan.account_type} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
+                  <h3 className="font-heading text-base font-bold capitalize text-obsidian">{plan.account_type}</h3>
+                  <p className="mt-1 text-xs text-slate-500">{plan.worker_band} workers</p>
+                  <span className={`mt-3 inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${foundingEligible ? 'bg-blue-50 text-blue-800' : 'bg-slate-100 text-slate-600'}`}>
+                    {foundingEligible ? `${plan.founding_slots_remaining} Founding slots left` : 'Standard price · offer closed'}
+                  </span>
+                </div>
+              )
+            })}
           </div>
         </div>
         <EntryActions onCancel={onPosterCancel} continueLabel="Cancel" />
@@ -209,15 +219,18 @@ export default function OwnerBillingEntryModal({
     return (
       <ModalShell onClose={onClose} width="max-w-4xl">
         <ModalHeading
-          eyebrow={cohort === 'founding' ? 'First 10 subscriptions only' : 'Server-priced subscriptions'}
+          eyebrow={cohort === 'founding' ? 'Founding rate locked to this organization' : 'Server-priced subscription'}
           title="Choose Your TallyGo Plan"
           description="Select a plan to continue to the inline Subscription workspace, where you can choose a billing period and submit your UTR."
           onClose={onClose}
         />
         <div className="grid gap-3 p-4 sm:grid-cols-3 sm:p-6">
           {plans.map((plan) => {
-            const quote = getBillingPlanQuote(plans, cohort, plan.account_type, 1)
             const isCurrentPlan = plan.account_type === state.account_type
+            const planCohort = isCurrentPlan && cohort === 'founding'
+              ? 'founding'
+              : getPublicOfferCohort(plan)
+            const quote = getBillingPlanQuote(plans, planCohort, plan.account_type, 1)
             return (
               <button
                 type="button"
@@ -230,7 +243,7 @@ export default function OwnerBillingEntryModal({
                 <span className="flex w-full items-start justify-between gap-2">
                   <span className="min-w-0">
                     <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold text-amber-900">
-                      {cohort === 'founding' ? 'Founding offer' : 'Standard rate'}
+                      {planCohort === 'founding' ? 'Founding rate' : 'Standard rate'}
                     </span>
                     <span className="block font-heading text-lg font-bold capitalize text-obsidian">{plan.account_type}</span>
                     <span className="mt-1 block text-xs text-slate-500">{plan.worker_band} workers</span>
@@ -242,7 +255,7 @@ export default function OwnerBillingEntryModal({
                 <span className="mt-auto pt-4">
                   {quote?.discount_amount > 0 && <span className="block text-sm text-slate-400 line-through">{formatCurrency(quote.base_amount)}</span>}
                   <span className="block font-heading text-2xl font-bold tabular-nums text-obsidian">{quote ? formatCurrency(quote.quoted_amount) : '—'}</span>
-                  <span className="mt-1 block text-xs text-slate-500">1 month · {cohort === 'founding' ? 'Founding offer' : 'Standard rate'}</span>
+                  <span className="mt-1 block text-xs text-slate-500">1 month · {planCohort === 'founding' ? 'Founding rate' : 'Standard rate'}</span>
                 </span>
                 <span className="mt-4 inline-flex min-h-9 w-full items-center justify-between gap-2 rounded-control bg-obsidian px-3 text-xs font-bold text-white transition-colors group-hover:bg-cobalt">
                   Submit payment proof

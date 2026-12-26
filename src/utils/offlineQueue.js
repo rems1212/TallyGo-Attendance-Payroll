@@ -1,11 +1,45 @@
 const QUEUE_KEY = 'tallygo-offline-attendance-queue'
+export const OFFLINE_QUEUE_READ_ERROR_MESSAGE = 'Offline attendance storage could not be read. Pending check-ins could not be verified.'
+
+export class OfflineQueueReadError extends Error {
+  constructor() {
+    super(OFFLINE_QUEUE_READ_ERROR_MESSAGE)
+    this.name = 'OfflineQueueReadError'
+  }
+}
+
+function isOfflineQueueItem(item) {
+  return item !== null
+    && typeof item === 'object'
+    && !Array.isArray(item)
+    && typeof item.id === 'string'
+    && typeof item.worker_id === 'string'
+    && typeof item.att_date === 'string'
+    && Number.isFinite(item.latitude)
+    && Number.isFinite(item.longitude)
+    && typeof item.selfie === 'string'
+    && Number.isFinite(item.pieces_done)
+    && Number.isFinite(item.overtime_amt)
+}
 
 export function readOfflineQueue() {
+  let serialized
   try {
-    return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]')
+    serialized = localStorage.getItem(QUEUE_KEY)
   } catch {
-    return []
+    throw new OfflineQueueReadError()
   }
+
+  if (serialized === null) return []
+
+  let queue
+  try {
+    queue = JSON.parse(serialized)
+  } catch {
+    throw new OfflineQueueReadError()
+  }
+  if (!Array.isArray(queue) || !queue.every(isOfflineQueueItem)) throw new OfflineQueueReadError()
+  return queue
 }
 
 export function enqueueOffline(item) {

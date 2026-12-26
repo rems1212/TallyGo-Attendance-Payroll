@@ -14,7 +14,11 @@ import {
   calculateWorkerSalaryLedger,
   formatDuration,
 } from '../../utils/payroll'
-import { readOfflineQueue } from '../../utils/offlineQueue'
+import {
+  OFFLINE_QUEUE_READ_ERROR_MESSAGE,
+  OfflineQueueReadError,
+  readOfflineQueue,
+} from '../../utils/offlineQueue'
 import { syncOfflineAttendance } from '../../utils/syncOfflineQueue'
 import { matchesAmountRange, paginateItems } from '../../utils/listFilters'
 
@@ -62,10 +66,9 @@ export default function WorkerDashboard({
   const [slipBusy, setSlipBusy] = useState(false)
   const [syncNotice, setSyncNotice] = useState('')
   const [pageError, setPageError] = useState('')
+  const [queueError, setQueueError] = useState('')
   const [online, setOnline] = useState(() => navigator.onLine)
-  const [pendingOfflineCount, setPendingOfflineCount] = useState(() => (
-    readOfflineQueue().filter((item) => item.worker_id === worker.worker_id).length
-  ))
+  const [pendingOfflineCount, setPendingOfflineCount] = useState(0)
   const [now, setNow] = useState(() => Date.now())
   const [year, month] = selectedMonth.split('-').map(Number)
   const monthLabel = new Intl.DateTimeFormat('en-IN', {
@@ -174,9 +177,21 @@ export default function WorkerDashboard({
   useEffect(() => {
     let active = true
     const refreshPending = () => {
-      const count = readOfflineQueue().filter((item) => item.worker_id === worker.worker_id).length
-      if (active) setPendingOfflineCount(count)
-      return count
+      try {
+        const count = readOfflineQueue().filter((item) => item.worker_id === worker.worker_id).length
+        if (active) {
+          setPendingOfflineCount(count)
+          setQueueError('')
+        }
+        return count
+      } catch (caughtError) {
+        if (!(caughtError instanceof OfflineQueueReadError)) throw caughtError
+        if (active) {
+          setPendingOfflineCount(0)
+          setQueueError(OFFLINE_QUEUE_READ_ERROR_MESSAGE)
+        }
+        return 0
+      }
     }
 
     async function syncQueue() {
@@ -200,6 +215,10 @@ export default function WorkerDashboard({
             : '')
       } catch (caughtError) {
         if (!active) return
+        if (caughtError instanceof OfflineQueueReadError) {
+          refreshPending()
+          return
+        }
         setPageError(caughtError?.message || 'Offline attendance could not be synced yet.')
       }
     }
@@ -429,6 +448,13 @@ export default function WorkerDashboard({
             <span className="hidden sm:inline">{submitting ? 'Logging out...' : 'Logout'}</span>
           </button>
         </header>
+
+        {queueError && (
+          <div className="mb-4 flex items-start justify-between gap-3 rounded-control border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" role="alert">
+            <p>{queueError}</p>
+            <button type="button" className="shrink-0 font-bold underline" onClick={() => setQueueError('')}>Dismiss</button>
+          </div>
+        )}
 
           {activeSection === 'today' && (
             <TodaySection

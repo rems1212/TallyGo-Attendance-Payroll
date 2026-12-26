@@ -9,11 +9,15 @@ export const supportPolicies = {
       },
       {
         heading: 'Error snapshots',
-        body: 'When you choose Report Issue, the prefilled message contains only the route, plan status, app version, timestamp, safe error code, reference ID, and an organization name only when it passes a safety check. It never includes passwords, authentication tokens, session secrets, or raw UTR/payment credentials. The message opens for your review; it is not sent automatically.',
+        body: 'The prefilled message is intended to contain only the listed diagnostic metadata. Review it before sending and remove any passwords, tokens, cookies, secrets, or payment details. It opens for your review; it is not sent automatically.',
+      },
+      {
+        heading: 'Offline check-in drafts',
+        body: 'Offline check-in drafts are stored in this browser’s local storage and include worker ID, date, location, and selfie. They are removed after successful sync; the app does not provide background sync while closed.',
       },
       {
         heading: 'Access isolation',
-        body: 'Row Level Security policies scope owner access to their own organization and related records. Worker operations use the authorized worker flow. Support snapshots are diagnostic context only and do not grant access to account or attendance data.',
+        body: 'Row Level Security policies scope owner access to their own organization and related records. Owner read access to retained attendance records may be restricted while a workspace is expired or non-operational by shop_is_operational. Worker operations use the authorized worker flow. Support snapshots are diagnostic context only and do not grant access to account or attendance data.',
       },
       {
         heading: 'Support and data questions',
@@ -26,8 +30,8 @@ export const supportPolicies = {
     intro: 'Use TallyGo only for an organization and worker account you are authorized to manage.',
     sections: [
       {
-        heading: 'Owners, managers, and workers',
-        body: 'Owners and authorized managers may maintain their organization, team, attendance, and payroll records. Workers may use their own active account and the organization’s authorized attendance flows.',
+        heading: 'Owners and workers',
+        body: 'Workspace owners may maintain their own organization, team, attendance, and payroll records. Workers may use their own active account and the organization’s authorized attendance flows.',
       },
       {
         heading: 'Prohibited activity',
@@ -35,7 +39,7 @@ export const supportPolicies = {
       },
       {
         heading: 'Attendance and service interruptions',
-        body: 'A billing renewal or API interruption does not by itself erase attendance already saved. Eligible offline clock-ins are queued on the device for sync when connectivity returns; clock-outs require a connection for verification. Check the displayed status before retrying an operation.',
+        body: 'Billing renewal or an API interruption does not by itself erase attendance already saved. Eligible offline clock-ins are stored in this browser. The app attempts to sync them when a worker dashboard or camera screen is open and connectivity returns, or when that screen is reopened. Sync requires a valid worker session and attendance access; clock-outs require server verification. Owner read access to retained attendance records may be restricted while a workspace is expired or non-operational by shop_is_operational.',
       },
       {
         heading: 'Restricted accounts and support',
@@ -49,7 +53,7 @@ export const supportPolicies = {
     sections: [
       {
         heading: 'Founding and Standard cohorts',
-        body: 'Current configuration assigns the founding cohort to the first 10 eligible organization registrations overall, as one global limit across plan tiers—not 10 organizations per plan. The organization’s plan and cohort are locked at registration; owners cannot repeatedly re-pick a tier during renewal. Any exceptional plan-tier change uses an authorized administrative process.',
+        body: 'The first 10 organizations per plan tier to register receive that tier’s Founding cohort allocation. Once that plan’s 10 slots are claimed, new registrations for that plan automatically use the Standard price; other tiers remain eligible until their own 10 slots are claimed. Each organization’s plan and cohort are locked at registration; owners cannot repeatedly re-pick a tier during renewal. An authorized Super Admin plan change for a Founding organization requires an available target-plan allocation; consumed slots are not reopened.',
       },
       {
         heading: 'Terms and manual payment',
@@ -64,8 +68,8 @@ export const supportPolicies = {
         body: 'For an expired plan, the overdue gap is counted by India calendar dates beginning the day after expired_at. The server calculates a catch-up amount from the locked plan’s monthly price divided by 30 and multiplied by overdue days, then adds the selected term charge to form the total due. The payment date does not change this gap calculation.',
       },
       {
-        heading: 'Finalized payments and included features',
-        body: 'Verified and finalized settlements are non-refundable unless a different resolution is explicitly confirmed in a written dispute. A stock-alert feature or any add-on is not included or promised unless it is expressly announced and agreed in writing.',
+        heading: 'Payment review and included features',
+        body: 'A payment submission is recorded as approved after Super Admin review. This codebase does not define refund eligibility or a refund workflow; consult the written commercial terms for a disputed settlement. A stock-alert feature or any add-on is not included or promised unless it is expressly announced and agreed in writing.',
       },
     ],
   },

@@ -60,10 +60,10 @@ export default function ErrorSupportCard({
       {copyStatus && <p className="mt-2 break-words text-xs text-blue-900" role="status">{copyStatus}</p>}
 
       <p className="mt-3 break-words text-xs leading-5 text-blue-950">
-        Worker attendance stays safe during billing, renewal, or API glitches. Previously saved records are not erased by an interruption; offline check-ins queue to sync when the connection returns. Clock-outs need a connection for verification.
+        Billing renewal or an API interruption does not by itself erase attendance already saved. Eligible offline check-ins are stored in this browser and sync is attempted when a worker dashboard or camera screen is open and connectivity returns. Sync requires a valid worker session and attendance access; clock-outs require server verification.
       </p>
       <p className="mt-2 break-words text-[11px] leading-4 text-blue-900">
-        Only the listed safe app metadata is prefilled. No password, auth token, session secret, or raw UTR/payment credential is included.
+        The prefilled message is intended to contain only the listed diagnostic metadata. Review it before sending and remove any passwords, tokens, cookies, secrets, or payment details.
       </p>
 
       <details className="mt-3 min-w-0 rounded-control border border-blue-100 bg-white p-3">

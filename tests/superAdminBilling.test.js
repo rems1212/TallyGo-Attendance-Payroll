@@ -51,6 +51,12 @@ test('Super Admin billing explains manual UTR terms and confirms deletion cleanu
 
   assert.match(source, /No payment gateway is connected/)
   assert.match(source, /submitted 1, 6, or 12-month term/)
+  assert.match(source, /usePublicBillingOffers/)
+  assert.match(source, /openFoundingPlans/)
+  assert.match(source, /isFoundingEligibleForPlan\(plan\)/)
+  assert.match(source, /Founding currently available:/)
+  assert.match(source, /Current price:/)
+  assert.doesNotMatch(source, /remainingSlots/)
   assert.doesNotMatch(source, /fixed 30-day extension/)
   assert.match(source, /type: 'delete-final'[\s\S]*job\.organization_id/)
   assert.match(source, /Type the exact organization name/)

@@ -41,7 +41,7 @@ export default function SupportHub({ open, onClose, orgName, planStatus, route, 
       </div>
       <section className="min-w-0 rounded-control border border-slate-200 bg-white p-4 sm:p-5" aria-labelledby="support-policies-title">
         <h3 id="support-policies-title" className="font-heading text-base font-bold text-obsidian">Policies</h3>
-        <p className="mt-1 text-sm text-slate-600">Review TallyGo privacy, acceptable use, and commercial terms.</p>
+        <p className="mt-1 text-sm text-slate-600">Open policy views for TallyGo privacy, acceptable use, and commercial terms.</p>
         <div className="mt-3 grid gap-2">
           {Object.entries(supportPolicies).map(([policyId, item]) => (
             <button
@@ -49,7 +49,6 @@ export default function SupportHub({ open, onClose, orgName, planStatus, route, 
               key={policyId}
               className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-control border border-slate-200 bg-white px-3 py-2 text-left text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt"
               onClick={() => dispatch({ type: 'open-policy', policyId })}
-              aria-haspopup={presentation === 'dialog' ? 'dialog' : undefined}
             >
               <span className="min-w-0 break-words">{item.title}</span>
               <Icon name="next" size={16} />

@@ -6,7 +6,10 @@ import {
   getBillingPresentation,
   getApprovedPeriodEnd,
   getBillingAccess,
+  getPublicOfferCohort,
+  getPublicPlanPrice,
   getFoundingSlotsRemaining,
+  isFoundingEligibleForPlan,
   getInitialBillingPlanTier,
   getRenewalCatchupAmount,
   getRenewalGapDays,
@@ -19,6 +22,7 @@ const ownerBillingUrl = new URL('../src/features/auth/OwnerBilling.jsx', import.
 const ownerDashboardUrl = new URL('../src/features/auth/OwnerDashboard.jsx', import.meta.url)
 const workerAuthUrl = new URL('../supabase/functions/worker-auth/index.ts', import.meta.url)
 const lockedRenewalMigrationUrl = new URL('../supabase/migrations/202612250002_locked_plans_and_gap_renewal.sql', import.meta.url)
+const perPlanEnforcementMigrationUrl = new URL('../supabase/migrations/202612260001_per_plan_founding_offer_enforcement.sql', import.meta.url)
 
 test('the 10-day trial is allowed through its exact end timestamp, then expires', () => {
   const end = new Date('2026-12-11T00:00:00.000Z')
@@ -72,6 +76,68 @@ test('founding offers disappear after activation and cannot exceed ten claimed s
   }).offerCardsVisible, false)
   assert.equal(getFoundingSlotsRemaining(10, 10), 0)
   assert.equal(getFoundingSlotsRemaining(10, 7), 3)
+})
+
+test('Founding eligibility and displayed cohort price close independently at 10 slots per plan', async () => {
+  const offers = [
+    {
+      account_type: 'shop',
+      founding_slots_claimed: 9,
+      founding_slots_remaining: 1,
+      is_founding_offer_eligible: true,
+      founding_amount: 499,
+      mrp_amount: 699,
+      term_prices: [
+        { cohort_type: 'founding', billing_term_months: 1, quoted_amount: 499 },
+        { cohort_type: 'founding', billing_term_months: 6, quoted_amount: 2745 },
+        { cohort_type: 'founding', billing_term_months: 12, quoted_amount: 5489 },
+        { cohort_type: 'standard', billing_term_months: 1, quoted_amount: 699 },
+        { cohort_type: 'standard', billing_term_months: 6, quoted_amount: 3775 },
+        { cohort_type: 'standard', billing_term_months: 12, quoted_amount: 7130 },
+      ],
+    },
+    {
+      account_type: 'showroom',
+      founding_slots_claimed: 10,
+      founding_slots_remaining: 0,
+      is_founding_offer_eligible: false,
+      founding_amount: 1199,
+      mrp_amount: 1499,
+      term_prices: [
+        { cohort_type: 'founding', billing_term_months: 1, quoted_amount: 1199 },
+        { cohort_type: 'founding', billing_term_months: 6, quoted_amount: 6695 },
+        { cohort_type: 'founding', billing_term_months: 12, quoted_amount: 13389 },
+        { cohort_type: 'standard', billing_term_months: 1, quoted_amount: 1499 },
+        { cohort_type: 'standard', billing_term_months: 6, quoted_amount: 8095 },
+        { cohort_type: 'standard', billing_term_months: 12, quoted_amount: 15290 },
+      ],
+    },
+  ]
+  const [ownerBilling, entryModal, adminBilling] = await Promise.all([
+    readFile(ownerBillingUrl, 'utf8'),
+    readFile(new URL('../src/features/auth/OwnerBillingEntryModal.jsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/features/auth/SuperAdminBilling.jsx', import.meta.url), 'utf8'),
+  ])
+  const [openPlan, fullPlan] = offers
+
+  assert.equal(isFoundingEligibleForPlan(openPlan), true)
+  assert.equal(getPublicOfferCohort(openPlan), 'founding')
+  assert.equal(getPublicPlanPrice(openPlan), 499)
+  assert.deepEqual([1, 6, 12].map((term) => (
+    getBillingPlanQuote(offers, getPublicOfferCohort(openPlan), 'shop', term)?.quoted_amount
+  )), [499, 2745, 5489])
+
+  assert.equal(isFoundingEligibleForPlan(fullPlan), false)
+  assert.equal(getPublicOfferCohort(fullPlan), 'standard')
+  assert.equal(getPublicPlanPrice(fullPlan), 1499)
+  assert.deepEqual([1, 6, 12].map((term) => (
+    getBillingPlanQuote(offers, getPublicOfferCohort(fullPlan), 'showroom', term)?.quoted_amount
+  )), [1499, 8095, 15290])
+
+  assert.equal(getPublicOfferCohort(offers[0]), 'founding')
+  assert.match(ownerBilling, /formatCurrency\(getPublicPlanPrice\(plan\)\)/)
+  assert.match(entryModal, /getBillingPlanQuote\(plans, planCohort, plan\.account_type, 1\)/)
+  assert.match(adminBilling, /isFoundingEligibleForPlan\(plan\)[\s\S]*?Current price:/)
 })
 
 test('payment approval extends from the later of now or the existing period end', () => {
@@ -198,19 +264,39 @@ test('the regular inline subscription keeps logout in the dashboard header only'
   assert.doesNotMatch(subscriptionSection, /onLogout=\{logout\}/)
 })
 
-test('server locks founding claims at ten and validates approval quotes before activation', async () => {
-  const sql = await readFile(billingTermsMigrationUrl, 'utf8')
-  const submitRpc = sql.slice(sql.indexOf('create function public.submit_billing_payment'), sql.indexOf('drop function if exists public.list_super_admin_payment_queue'))
+test('locked billing RPCs retain registered plan/cohort prices without a global eligibility cap', async () => {
+  const sql = await readFile(lockedRenewalMigrationUrl, 'utf8')
+  const submitStart = sql.indexOf('create or replace function public.submit_billing_payment')
+  const submitRpc = sql.slice(submitStart, sql.indexOf('revoke all on function public.submit_billing_payment', submitStart))
   const approvalStart = sql.indexOf('create or replace function public.review_billing_payment')
   const approvalEnd = sql.indexOf('create or replace function public.update_billing_offer_config', approvalStart)
   const approvalRpc = sql.slice(approvalStart, approvalEnd)
 
-  assert.match(submitRpc, /config\.founding_slots_claimed < 10/i)
-  assert.match(approvalRpc, /from public\.billing_offer_config where singleton for update/i)
-  assert.match(approvalRpc, /founding_slots_claimed >= 10/i)
-  assert.match(approvalRpc, /where singleton and founding_slots_claimed < 10/i)
-  assert.match(approvalRpc, /payment\.quoted_amount is distinct from price\.quoted_amount/i)
+  assert.match(submitRpc, /p_plan_tier is distinct from shop\.account_type/i)
+  assert.match(submitRpc, /where cohort_type = shop\.billing_cohort/i)
+  assert.match(approvalRpc, /payment\.cohort_type is distinct from shop\.billing_cohort/i)
+  assert.match(approvalRpc, /payment\.term_amount is distinct from price\.quoted_amount/i)
   assert.match(approvalRpc, /make_interval\(months => payment\.billing_term_months::integer\)/i)
+  assert.doesNotMatch(submitRpc, /founding_slots_claimed\s*</i)
+  assert.doesNotMatch(approvalRpc, /founding_slots_claimed\s*</i)
+})
+
+test('new registration trigger enforces a locked per-plan cap and backfills existing allocations', async () => {
+  const sql = await readFile(perPlanEnforcementMigrationUrl, 'utf8')
+  const registrationStart = sql.indexOf('create or replace function public.initialize_shop_billing_fields')
+  const registrationEnd = sql.indexOf('create or replace function public.get_public_billing_offers', registrationStart)
+  const registrationTrigger = sql.slice(registrationStart, registrationEnd)
+
+  assert.match(sql, /claimed_count integer not null default 0 check \(claimed_count between 0 and 10\)/i)
+  assert.match(sql, /group by account_type\s+having count\(\*\) > 10/i)
+  assert.match(sql, /insert into public\.founding_offer_claims[\s\S]*?from public\.shops shop[\s\S]*?on conflict \(organization_id, plan_tier\)/i)
+  assert.match(registrationTrigger, /where slots\.plan_tier = next_type\s+for update/i)
+  assert.match(registrationTrigger, /where plan_tier = next_type\s+and claimed_count < 10/i)
+  assert.match(registrationTrigger, /if claimed < 10 then[\s\S]*?new\.billing_cohort := 'founding'[\s\S]*?else[\s\S]*?new\.billing_cohort := 'standard'/i)
+  assert.doesNotMatch(registrationTrigger, /if\s+config\.founding_slots_claimed\s*</i)
+  assert.doesNotMatch(registrationTrigger, /claimed_count\s*=\s*claimed_count\s*-\s*1/i)
+  assert.match(sql, /founding_slots_by_plan/)
+  assert.match(sql, /founding_slots_remaining_by_plan/)
 })
 
 test('trial and active billing status render different subscription actions', () => {
@@ -260,7 +346,7 @@ test('renewal preview combines catch-up and term price and starts a fresh term a
   assert.match(ownerBilling, /-month subscription charge/)
   assert.match(ownerBilling, /label="Total to pay now"/)
   assert.match(ownerBilling, /label="Plan valid until \(estimated\)"/)
-  assert.match(ownerBilling, /Special rate for the first 10 businesses/)
+  assert.match(ownerBilling, /Founding rate · locked to this workspace/)
   assert.match(ownerBilling, /Total to pay now = subscription charge/)
   assert.match(ownerBilling, /You save .* compared to the regular price/)
 })

@@ -3,7 +3,13 @@ import { useNavigate } from 'react-router-dom'
 import Icon from '../../components/ui/Icon'
 import StatusModal from '../../components/ui/StatusModal'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
-import { enqueueOffline, makeOfflineAttendanceId } from '../../utils/offlineQueue'
+import {
+  enqueueOffline,
+  makeOfflineAttendanceId,
+  OFFLINE_QUEUE_READ_ERROR_MESSAGE,
+  OfflineQueueReadError,
+  readOfflineQueue,
+} from '../../utils/offlineQueue'
 import { getIndiaDate } from '../../utils/date'
 import { formatDuration } from '../../utils/payroll'
 import { syncOfflineAttendance } from '../../utils/syncOfflineQueue'
@@ -81,11 +87,14 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
       : 'This browser does not support camera capture.'
   ))
   const [notice, setNotice] = useState('')
+  const [queueError, setQueueError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   const syncQueue = useCallback(async () => {
-    if (!navigator.onLine || !isSupabaseConfigured) return
     try {
+      readOfflineQueue()
+      setQueueError('')
+      if (!navigator.onLine || !isSupabaseConfigured) return
       const result = await syncOfflineAttendance(worker.worker_id)
       if (result.synced) {
         if (result.syncedToday) {
@@ -95,7 +104,11 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
         setNotice('Offline attendance synced successfully.')
       }
     } catch (caughtError) {
-      setError(caughtError?.message || 'Offline attendance could not be synced yet.')
+      if (caughtError instanceof OfflineQueueReadError) {
+        setQueueError(OFFLINE_QUEUE_READ_ERROR_MESSAGE)
+      } else {
+        setError(caughtError?.message || 'Offline attendance could not be synced yet.')
+      }
     }
   }, [worker.worker_id])
 
@@ -222,8 +235,10 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
       setClockInDone(true)
       setNotice('Attendance done')
     } catch (caughtError) {
-      const response = caughtError?.context
-      if (response instanceof Response) {
+      if (caughtError instanceof OfflineQueueReadError) {
+        setQueueError(OFFLINE_QUEUE_READ_ERROR_MESSAGE)
+      } else if (caughtError?.context instanceof Response) {
+        const response = caughtError.context
         try {
           const payload = await response.clone().json()
           setError(payload.error || 'Attendance could not be saved.')
@@ -268,6 +283,12 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
           <h1 className="mt-1 break-words font-heading text-xl font-bold text-obsidian [overflow-wrap:anywhere]">{worker.shop_name}</h1>
           {isClockOut && <p className="mt-1 text-xs text-slate-500">Clock-out location is recorded for the attendance log; no distance limit applies.</p>}
         </div>
+        {queueError && (
+          <div className="mb-4 flex items-start justify-between gap-3 rounded-control border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" role="alert">
+            <p>{queueError}</p>
+            <button type="button" className="shrink-0 font-bold underline" onClick={() => setQueueError('')}>Dismiss</button>
+          </div>
+        )}
         <video ref={videoRef} muted playsInline style={{ aspectRatio: cameraAspectRatio }} className="worker-camera-preview block h-auto max-h-[min(48dvh,640px)] w-full rounded-control bg-canvas object-contain sm:max-h-[min(52dvh,640px)]" />
         <div className="mt-5 grid gap-3">
           <button type="button" className="btn-primary w-full" onClick={captureAttendance} disabled={submitting || !cameraReady || (isClockOut && clockOutDone)}>

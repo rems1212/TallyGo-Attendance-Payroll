@@ -24,6 +24,14 @@ const safeRoutes = new Set([
   '/staff/camera',
   '/master-control',
 ])
+const safeErrorCodes = new Set([
+  'BILLING_STATUS_UNAVAILABLE',
+  'OWNER_WORKSPACE_UNAVAILABLE',
+  'PAYMENT_HISTORY_UNAVAILABLE',
+  'SUBSCRIPTION_REQUEST_FAILED',
+  'WORKER_ATTENDANCE_FAILED',
+  'WORKER_SESSION_UNAVAILABLE',
+])
 
 export function createSupportReferenceId(now = new Date(), random = Math.random()) {
   const date = new Date(now)
@@ -59,25 +67,25 @@ function safeAppVersion(value) {
 }
 
 function safeErrorCode(value) {
-  const code = typeof value === 'string' ? value.trim() : ''
-  if (
-    !/^[a-z][a-z0-9_-]{0,63}$/i.test(code)
-    || /\d{6,}/.test(code)
-    || /(utr|transaction|payment|credential|token|secret)/i.test(code)
-  ) return null
-  return code
+  const code = typeof value === 'string' ? value.trim().toUpperCase() : ''
+  return safeErrorCodes.has(code) ? code : null
 }
 
 function safeOrganizationName(value) {
   if (typeof value !== 'string') return null
-  const name = value.trim()
+  const name = value.trim().replace(/\s+/g, ' ')
+  const words = name.split(' ')
   if (
     !name
-    || name.length > 80
+    || name.length > 60
+    || words.length > 8
+    || words.some((word) => word.length > 24)
     || /[@]|https?:\/\//i.test(name)
     || /\d{6,}/.test(name)
     || /\b(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{8,}\b/.test(name)
-    || /\b(password|token|secret|session|utr|upi)\b/i.test(name)
+    || /(?:\b[A-Za-z0-9]{4,}[-.]){2,}[A-Za-z0-9]{4,}\b/.test(name)
+    || /\b(password|passphrase|token|secret|session|jwt|cookie|credential|bearer|authorization|api.?key|auth|utr|upi|payment)\b/i.test(name)
+    || /^[A-F0-9]{24,}$/i.test(name)
     || !/^[\p{L}\p{N}\s&.,'()-]+$/u.test(name)
   ) return null
   return name
@@ -116,7 +124,7 @@ export function formatSupportMessage(snapshot) {
     'Safe error snapshot:',
     JSON.stringify(snapshot, null, 2),
     '',
-    'Worker attendance stays safe during billing, renewal, or API glitches.',
+    'Please describe the issue. Do not add passwords, tokens, cookies, secrets, or payment details.',
   ].join('\n')
 }
 
