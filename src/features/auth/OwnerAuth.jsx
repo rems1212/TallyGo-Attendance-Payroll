@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import CodexLogo from '../../components/brand/CodexLogo'
+import TallyGoLogo from '../../components/brand/TallyGoLogo'
 import SelectField from '../../components/ui/SelectField'
 import StatusModal from '../../components/ui/StatusModal'
+import BrandFooter from '../../components/brand/BrandFooter'
 import { useAuth } from '../../auth/useAuth'
 import { isSupabaseConfigured, supabaseConfigError } from '../../lib/supabase'
 import { SignupPlanSelectionModal } from './OwnerBilling'
@@ -74,13 +75,9 @@ export default function OwnerAuth({ mode }) {
   }
 
   return (
-    <main className={`owner-auth-page ${isSignup ? 'owner-auth-signup' : ''} flex min-h-screen min-w-0 items-center justify-center bg-canvas px-4 py-6 sm:py-10`}>
-      <section className="w-full max-w-md min-w-0 rounded-card border border-slate-200 bg-white p-5 shadow-card sm:p-8">
-        {isSignup ? (
-          <div className="owner-auth-signup-logo mb-6 flex h-10 justify-center"><CodexLogo compact /></div>
-        ) : (
-          <div className="mb-6 flex h-10 justify-center"><CodexLogo compact /></div>
-        )}
+    <main className={`owner-auth-page ${isSignup ? 'owner-auth-signup' : ''} flex min-h-screen min-w-0 flex-col items-center bg-canvas px-4 pt-6 pb-4 sm:pt-10 sm:pb-4`}>
+      <section className="my-auto w-full max-w-md min-w-0 rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-8">
+        <div className={`mb-5 flex h-12 justify-center sm:mb-6 sm:h-14 ${isSignup ? 'owner-auth-signup-logo' : ''}`}><TallyGoLogo /></div>
         <h1 className="sr-only">
           {isSignup ? 'Create owner workspace' : 'Owner login'}
         </h1>
@@ -189,6 +186,7 @@ export default function OwnerAuth({ mode }) {
           </>
         )}
       </section>
+      <BrandFooter />
       <StatusModal
         open={Boolean(error)}
         type="error"

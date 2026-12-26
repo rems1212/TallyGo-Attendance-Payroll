@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth/useAuth'
-import CodexLogo from '../../components/brand/CodexLogo'
+import DashboardSidebarBrand from '../../components/brand/DashboardSidebarBrand'
 import Icon from '../../components/ui/Icon'
 import ListPagination from '../../components/ui/ListPagination'
 import SelectField from '../../components/ui/SelectField'
@@ -335,21 +335,15 @@ export default function SuperAdminDashboard() {
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[min(18rem,calc(100vw-2rem))] flex-col border-r border-slate-200 bg-[var(--sidebar-surface)] p-3 shadow-xl transition-transform lg:translate-x-0 ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'} ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-64'}`}
+        className={`dashboard-sidebar fixed inset-y-0 left-0 z-50 flex w-[min(18rem,calc(100vw-2rem))] flex-col overflow-hidden border-r border-slate-200 bg-[var(--sidebar-surface)] p-3 shadow-xl transition-transform lg:translate-x-0 ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'} ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-64'}`}
       >
-        <div className="relative mb-4 flex min-h-32 flex-col items-center justify-center px-2 py-4">
+        <div className={`dashboard-sidebar-header relative mb-4 flex min-h-24 flex-col items-center justify-center px-2 py-4 ${sidebarCollapsed ? 'lg:min-h-14' : ''}`}>
           <div className={`flex min-w-0 flex-col items-center text-center ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-            <CodexLogo compact />
             <div className="mt-1 min-w-0">
               <p className="truncate font-heading text-base font-bold text-obsidian">Master Control</p>
               <p className="mt-0.5 truncate text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">TallyGo Platform</p>
             </div>
           </div>
-          {sidebarCollapsed && (
-            <div className="hidden max-w-full items-center justify-center lg:flex">
-              <CodexLogo compact />
-            </div>
-          )}
           <button
             type="button"
             className={`absolute top-2 hidden h-9 w-9 shrink-0 place-items-center rounded-control text-slate-600 transition hover:bg-cobalt/10 hover:text-cobalt lg:grid ${sidebarCollapsed ? 'left-1/2 ml-[-18px]' : 'right-1'}`}
@@ -369,19 +363,19 @@ export default function SuperAdminDashboard() {
           </button>
         </div>
 
-        <div className="rounded-control border border-blue-100 bg-blue-50 px-3 py-3">
+        <div className="dashboard-sidebar-notice rounded-control border border-blue-100 bg-blue-50 px-3 py-3">
           <p className={`text-[10px] font-bold uppercase tracking-[0.16em] text-blue-700 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>Restricted access</p>
           <p className={`mt-1 text-xs leading-5 text-blue-900 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>Platform operations · MFA protected</p>
           {sidebarCollapsed && <span className="hidden text-center text-xs font-bold text-blue-800 lg:block">MFA</span>}
         </div>
 
-        <div className="relative mt-5">
+        <div className="dashboard-sidebar-nav-wrap relative mt-5">
           <span
             className={`owner-sidebar-indicator ${sidebarCollapsed ? 'lg:hidden' : ''}`}
             aria-hidden="true"
             style={{ transform: `translateY(${Math.max(navigation.findIndex((item) => item.id === currentNavigationId), 0) * 48}px)` }}
           />
-          <nav className="space-y-1" aria-label="Super Admin sections">
+          <nav className="dashboard-sidebar-nav space-y-1" aria-label="Super Admin sections">
             {navigation.map((item, index) => (
               <button
                 type="button"
@@ -400,7 +394,7 @@ export default function SuperAdminDashboard() {
                 aria-expanded={item.id === 'payment-statements' ? paymentStatementsOpen : undefined}
                 title={sidebarCollapsed ? item.label : undefined}
                 style={{ '--item-index': index }}
-                className={`owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''} ${currentNavigationId === item.id ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
+                className={`dashboard-sidebar-nav-item owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''} ${currentNavigationId === item.id ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
               >
                 <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-current transition-all duration-300 ${currentNavigationId === item.id ? 'owner-sidebar-icon-active bg-cobalt text-white' : ''}`}>
                   <Icon name={item.icon} size={18} />
@@ -411,10 +405,8 @@ export default function SuperAdminDashboard() {
           </nav>
         </div>
 
-        <div className={`mt-auto rounded-control bg-obsidian p-3 text-white ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-          <p className="font-heading text-sm font-bold">TallyGo</p>
-          <p className="mt-1 text-xs text-slate-300">Attendance &amp; Payroll</p>
-          <p className="mt-3 text-[10px] leading-4 text-slate-400">Manage platform access with care. Tenant changes are recorded.</p>
+        <div className="dashboard-sidebar-footer mt-auto pt-3">
+          <DashboardSidebarBrand collapsed={sidebarCollapsed} />
         </div>
       </aside>
 

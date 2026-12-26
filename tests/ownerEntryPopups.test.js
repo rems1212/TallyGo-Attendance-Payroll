@@ -169,14 +169,15 @@ test('signup opens a clean two-second plan popup with per-plan remaining slots',
 
 test('owner sidebar name wraps inside a flexible header beside a fixed-width toggle', async () => {
   const dashboard = await readFile(dashboardUrl, 'utf8')
-  const header = dashboard.slice(dashboard.indexOf('className="relative mb-4 flex min-h-14'), dashboard.indexOf('<div className="relative">', dashboard.indexOf('className="relative mb-4 flex min-h-14')))
+  const headerStart = dashboard.indexOf('relative mb-4 flex min-h-14')
+  const header = dashboard.slice(headerStart, dashboard.indexOf('<div className="relative">', headerStart))
 
   assert.match(header, /min-w-0 flex-1/)
   assert.match(header, /line-clamp-2 break-words/)
   assert.match(header, /gap-2/)
   assert.match(header, /h-9 w-9 shrink-0/)
   assert.match(header, /sidebarCollapsed \? 'lg:hidden' : ''/)
-  assert.match(header, /mobile-sidebar-close ml-auto/)
+  assert.match(header, /mobile-sidebar-close owner-sidebar-close relative ml-auto/)
   assert.match(dashboard, /<OwnerBilling\s+key=\{openPaymentFormRequest\}/)
 })
 

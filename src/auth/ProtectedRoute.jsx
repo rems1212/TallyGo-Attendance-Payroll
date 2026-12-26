@@ -5,6 +5,7 @@ import { useIdleTimeout } from './useIdleTimeout'
 import { isSupabaseConfigured, supabase, supabaseConfigError } from '../lib/supabase'
 import { WORKER_ACTIVITY_KEY } from '../utils/sessionTimeout'
 import LoadingScreen from '../components/ui/LoadingScreen'
+import ErrorSupportCard from '../components/support/ErrorSupportCard'
 
 function LoadingPage({ label }) {
   const isWorkspace = label === 'Loading workspace...'
@@ -31,9 +32,12 @@ export function OwnerRoute({ children }) {
   if (authError) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-canvas p-4">
-        <p role="alert" className="max-w-lg rounded-control border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          Unable to load your owner workspace: {authError}
-        </p>
+        <section className="w-full max-w-lg space-y-3 rounded-card border border-red-200 bg-white p-4 shadow-card">
+          <p role="alert" className="rounded-control bg-red-50 p-4 text-sm text-red-700">
+            Unable to load your owner workspace: {authError}
+          </p>
+          <ErrorSupportCard compact errorCode="OWNER_WORKSPACE_UNAVAILABLE" orgName={ownerShop?.shop_name} />
+        </section>
       </main>
     )
   }
@@ -192,9 +196,12 @@ export function WorkerRoute({ children }) {
   if (status === 'error') {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-canvas p-4">
-        <p role="alert" className="max-w-lg rounded-control border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          {message}
-        </p>
+        <section className="w-full max-w-lg space-y-3">
+          <p role="alert" className="rounded-control border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {message}
+          </p>
+          <ErrorSupportCard compact errorCode="WORKER_SESSION_UNAVAILABLE" />
+        </section>
         <button
           className="btn-secondary px-4"
           type="button"

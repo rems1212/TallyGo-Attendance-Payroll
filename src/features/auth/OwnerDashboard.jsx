@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Icon from '../../components/ui/Icon'
+import DashboardSidebarBrand from '../../components/brand/DashboardSidebarBrand'
 import LoadingScreen from '../../components/ui/LoadingScreen'
 import AmountRangeFilter from '../../components/ui/AmountRangeFilter'
 import ListPagination from '../../components/ui/ListPagination'
 import SelectField from '../../components/ui/SelectField'
 import StatusModal from '../../components/ui/StatusModal'
+import ErrorSupportCard from '../../components/support/ErrorSupportCard'
+import SupportHub from '../../components/support/SupportHub'
+import SupportHubTrigger from '../../components/support/SupportHubTrigger'
 import RecoveryFactorSettings from './RecoveryFactorSettings'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import OwnerBilling from './OwnerBilling'
@@ -36,8 +40,6 @@ import {
 
 const workerColumns = 'id,shop_id,name,mobile,monthly_salary,per_day_rate,piece_rate,is_active,created_at,updated_at'
 const listPageSize = 8
-const currentYear = new Date().getFullYear()
-
 const tabs = [
   ['dashboard', 'Dashboard', 'dashboard'],
   ['attendance', 'Attendance', 'camera'],
@@ -49,6 +51,7 @@ const tabs = [
   ['holidays', 'Holidays', 'calendar'],
   ['payroll', 'Payroll', 'download'],
   ['profile', 'Owner profile', 'profile'],
+  ['support', 'Support', 'help'],
   ['subscription', 'Subscription', 'wallet'],
 ]
 
@@ -144,6 +147,10 @@ export default function OwnerDashboard() {
   const [moreOpen, setMoreOpen] = useState(false)
   const [moreMounted, setMoreMounted] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [supportOpen, setSupportOpen] = useState(false)
+  const sidebarNavRef = useRef(null)
+  const [sidebarIndicatorTop, setSidebarIndicatorTop] = useState(0)
+  const [sidebarIndicatorHeight, setSidebarIndicatorHeight] = useState(0)
   useEffect(() => {
     if (!moreMounted || moreOpen) return undefined
 
@@ -204,6 +211,37 @@ export default function OwnerDashboard() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(true)
+  const openSupportHub = useCallback(() => {
+    setSupportOpen(true)
+    setMoreOpen(false)
+  }, [])
+  const openSupportPage = useCallback(() => {
+    setSupportOpen(false)
+    setTab('support')
+    setMoreOpen(false)
+  }, [])
+  const closeSupportHub = useCallback(() => setSupportOpen(false), [])
+  useLayoutEffect(() => {
+    const nav = sidebarNavRef.current
+    if (!nav) return undefined
+
+    const updateIndicator = () => {
+      const activeItem = nav.querySelector('[aria-current="page"]')
+      if (activeItem) {
+        setSidebarIndicatorTop(activeItem.offsetTop)
+        setSidebarIndicatorHeight(activeItem.offsetHeight)
+      }
+    }
+
+    updateIndicator()
+    window.addEventListener('resize', updateIndicator)
+    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateIndicator)
+    resizeObserver?.observe(nav)
+    return () => {
+      window.removeEventListener('resize', updateIndicator)
+      resizeObserver?.disconnect()
+    }
+  }, [tab, supportOpen, sidebarCollapsed, loading, billingLoading])
   const [profileForm, setProfileForm] = useState({
     name: session?.user?.user_metadata?.full_name || '',
     email: session?.user?.email || '',
@@ -1449,7 +1487,10 @@ export default function OwnerDashboard() {
             <button type="button" className="btn-secondary min-h-10 px-4" onClick={() => { void refreshBilling(true).catch(() => {}) }}>Retry</button>
             <button type="button" className="btn-secondary min-h-10 px-4" onClick={logout}>Logout</button>
           </div>
+          <ErrorSupportCard compact errorCode="BILLING_STATUS_UNAVAILABLE" orgName={ownerShop?.shop_name} planStatus={billingState?.effective_status || billingState?.billing_status} />
+          <SupportHubTrigger className="mt-3" onClick={openSupportHub} />
         </section>
+        <SupportHub open={supportOpen} onClose={closeSupportHub} orgName={ownerShop?.shop_name} planStatus={billingState?.effective_status || billingState?.billing_status} />
       </main>
     )
   }
@@ -1461,12 +1502,15 @@ export default function OwnerDashboard() {
           key={openPaymentFormRequest}
           state={billingState}
           shopId={ownerShop.id}
+          orgName={shop.shop_name}
           onRefresh={() => refreshBilling()}
+          onOpenSupport={openSupportHub}
           onLogout={logout}
           showLogout
           mode="page"
           openPaymentFormRequest={openPaymentFormRequest}
         />
+        <SupportHub open={supportOpen} onClose={closeSupportHub} orgName={ownerShop?.shop_name} planStatus={billingState?.effective_status || billingState?.billing_status} />
         {entryPopupModal}
       </>
     )
@@ -1483,43 +1527,53 @@ export default function OwnerDashboard() {
         <aside
           inert={moreMounted && !moreOpen}
           aria-hidden={moreMounted && !moreOpen ? true : undefined}
-          className={`${moreMounted ? 'fixed inset-y-0 left-0 z-[60] block w-[min(15rem,calc(100vw-1rem))] shadow-2xl' : 'hidden'} mobile-sidebar-panel fixed inset-y-0 left-0 bg-[var(--sidebar-surface)] shadow-[8px_0_30px_rgba(27,52,111,0.06)] transition-[width] lg:z-40 lg:block lg:h-screen ${moreOpen ? 'is-open' : 'is-closing'} ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-60'}`}
+          className={`${moreMounted ? 'fixed inset-y-0 left-0 z-[60] block w-[min(15rem,calc(100vw-1rem))] shadow-2xl' : 'hidden'} dashboard-sidebar mobile-sidebar-panel fixed inset-y-0 left-0 bg-[var(--sidebar-surface)] shadow-[8px_0_30px_rgba(27,52,111,0.06)] transition-[width] lg:z-40 lg:block lg:h-screen ${moreOpen ? 'is-open' : 'is-closing'} ${sidebarCollapsed ? 'dashboard-sidebar-collapsed lg:w-[76px]' : 'lg:w-60'}`}
         >
-          <div className="flex h-full flex-col overflow-y-auto px-3 pb-3">
-            <div className="relative mb-4 flex min-h-14 min-w-0 items-center gap-2 px-2 py-3">
+          <div className="dashboard-sidebar-content flex h-full flex-col overflow-hidden px-3 pb-3">
+            <div className="dashboard-sidebar-header owner-dashboard-sidebar-header relative mb-4 flex min-h-14 min-w-0 items-center gap-2 px-2 py-3">
               <button type="button" className={`owner-sidebar-toggle relative left-auto hidden h-9 w-9 shrink-0 place-items-center rounded-control text-slate-600 transition hover:bg-cobalt/10 hover:text-cobalt lg:grid ${sidebarCollapsed ? 'lg:absolute lg:left-1/2 lg:ml-[-18px]' : ''}`} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
                 <Icon name="sidebar" size={19} />
               </button>
               <div className={`relative min-w-0 flex-1 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-                <h1 className="line-clamp-2 break-words font-heading text-sm font-bold leading-5 text-obsidian sm:text-base">{shop.shop_name || 'Your Workspace'}</h1>
+                <h1 className="owner-sidebar-workspace-name line-clamp-2 break-words font-heading text-sm font-bold leading-5 text-obsidian sm:text-base">{shop.shop_name || 'Your Workspace'}</h1>
                 <svg className="owner-sidebar-underline" viewBox="0 0 120 20" fill="none" aria-hidden="true">
                   <path className="owner-sidebar-underline-path" d="M3 10C31 3 88 3 117 10" pathLength="100" />
                   <path className="owner-sidebar-underline-path" d="M25 16C45 11 75 11 96 14" pathLength="100" />
                 </svg>
               </div>
-              <button type="button" className="mobile-sidebar-close ml-auto grid h-9 w-9 shrink-0 place-items-center rounded-full lg:hidden" onClick={() => setMoreOpen(false)} aria-label="Close navigation" title="Close"><Icon name="close" size={18} /></button>
+              <button type="button" className="mobile-sidebar-close owner-sidebar-close relative ml-auto grid h-9 w-9 shrink-0 place-items-center rounded-full lg:hidden" onClick={() => setMoreOpen(false)} aria-label="Close navigation" title="Close"><Icon name="close" size={18} /></button>
             </div>
-            <div className="relative">
+            <div className="relative flex min-h-0 flex-1 flex-col">
               <span
                 className="owner-sidebar-indicator"
                 aria-hidden="true"
-                style={{ transform: `translateY(${Math.max(tabs.findIndex(([id]) => id === tab), 0) * 48}px)` }}
+                style={{
+                  transform: `translateY(${sidebarIndicatorTop - 2}px)`,
+                  height: `${sidebarIndicatorHeight + 2}px`,
+                }}
               />
-              <nav className="space-y-1" aria-label="Owner sections">
+              <nav ref={sidebarNavRef} className="dashboard-sidebar-nav flex min-h-0 flex-1 flex-col justify-between space-y-1" aria-label="Owner sections">
                 {tabs.map(([id, label, icon], index) => (
                   <button
                     type="button"
                     key={id}
                     onClick={() => {
-                      setTab(id)
-                      setMoreOpen(false)
+                      if (id === 'support') {
+                        openSupportPage()
+                      } else {
+                        setTab(id)
+                        setMoreOpen(false)
+                      }
                     }}
-                    title={sidebarCollapsed ? label : undefined}
-                    aria-current={tab === id ? 'page' : undefined}
+                    title={sidebarCollapsed || id === 'support' ? label : undefined}
+                    aria-label={sidebarCollapsed ? label : undefined}
+                    aria-current={(supportOpen ? id === 'support' : tab === id) ? 'page' : undefined}
+                    aria-haspopup={id === 'support' && supportOpen ? 'dialog' : undefined}
+                    aria-expanded={id === 'support' && supportOpen ? true : undefined}
                     style={{ '--item-index': index }}
-                    className={`owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''} ${tab === id ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
+                    className={`dashboard-sidebar-nav-item owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''} ${(supportOpen ? id === 'support' : tab === id) ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
                   >
-                    <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-current transition-all duration-300 ${tab === id ? 'owner-sidebar-icon-active bg-cobalt text-white' : ''}`}>
+                    <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-current transition-all duration-300 ${(supportOpen ? id === 'support' : tab === id) ? 'owner-sidebar-icon-active bg-cobalt text-white' : ''}`}>
                       <Icon name={icon} size={18} />
                     </span>
                     <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{label}</span>
@@ -1527,17 +1581,13 @@ export default function OwnerDashboard() {
                 ))}
               </nav>
             </div>
-            <div className="mt-auto pt-3">
-              <div className={`owner-sidebar-brand rounded-control border border-slate-800 bg-black p-3 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-                <p className="font-heading text-sm font-bold text-white">TallyGo</p>
-                <p className="mt-0.5 text-xs font-semibold text-white">Attendance &amp; Payroll</p>
-                <p className="mt-2 text-[10px] leading-4 text-white">Design &amp; Develop by The Codex - Born To Build {currentYear}</p>
-              </div>
+            <div className="dashboard-sidebar-footer mt-auto pt-3">
+              <DashboardSidebarBrand collapsed={sidebarCollapsed} />
             </div>
           </div>
         </aside>
 
-      <section className={`owner-dashboard-content min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-24 transition-[margin] sm:px-6 sm:pb-24 ${sidebarCollapsed ? 'lg:ml-[76px]' : 'lg:ml-60'}`}>
+      <section className={`owner-dashboard-content min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-24 transition-[margin] sm:px-6 sm:pb-24 ${tab === 'profile' ? 'lg:pb-2' : ''} ${sidebarCollapsed ? 'lg:ml-[76px]' : 'lg:ml-60'}`}>
           <header className="owner-dashboard-header sticky top-0 z-50 -mx-4 mb-4 flex min-h-14 items-center justify-between gap-3 px-4 py-3 sm:-mx-6 sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-cobalt/10 text-cobalt">
@@ -1552,35 +1602,40 @@ export default function OwnerDashboard() {
               <span className="hidden sm:inline">Logout</span>
             </button>
           </header>
-          <OwnerBilling
-            state={billingState}
-            shopId={ownerShop.id}
-            onRefresh={() => refreshBilling()}
-            onOpenSubscription={() => setTab('subscription')}
-          />
+          {tab !== 'support' && (
+            <OwnerBilling
+              state={billingState}
+              shopId={ownerShop.id}
+              orgName={shop.shop_name}
+              onRefresh={() => refreshBilling()}
+              onOpenSubscription={() => setTab('subscription')}
+            />
+          )}
         <>
-            <div className="mb-5 flex flex-wrap items-end gap-4">
-              <div className="min-h-[48px]">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Selected period</p>
-                <h2 className="mt-1 font-heading text-xl leading-7 font-bold text-obsidian">{monthLabel}</h2>
+            {tab !== 'profile' && tab !== 'support' && (
+              <div className="mb-5 flex flex-wrap items-end gap-4">
+                <div className="min-h-[48px]">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Selected period</p>
+                  <h2 className="mt-1 font-heading text-xl leading-7 font-bold text-obsidian">{monthLabel}</h2>
+                </div>
+                <MonthPicker
+                  className="w-full sm:w-52 [&_.field-input]:mt-0"
+                  label=""
+                  value={selectedMonth}
+                  max={currentMonth}
+                  onChange={(value) => {
+                    if (value && value <= currentMonth) {
+                      setSelectedMonth(value)
+                      setAttendanceDateFilter('')
+                      setAttendancePage(1)
+                      setPayrollPage(1)
+                      setDashboardRecentPage(1)
+                      setDashboardPopup(null)
+                    }
+                  }}
+                />
               </div>
-              <MonthPicker
-                className="w-full sm:w-52 [&_.field-input]:mt-0"
-                label=""
-                value={selectedMonth}
-                max={currentMonth}
-                onChange={(value) => {
-                  if (value && value <= currentMonth) {
-                    setSelectedMonth(value)
-                    setAttendanceDateFilter('')
-                    setAttendancePage(1)
-                    setPayrollPage(1)
-                    setDashboardRecentPage(1)
-                    setDashboardPopup(null)
-                  }
-                }}
-              />
-            </div>
+            )}
 
             {tab === 'dashboard' && (
               <div className="space-y-5">
@@ -1627,6 +1682,7 @@ export default function OwnerDashboard() {
             )}
 
             {tab === 'shop' && (
+              <>
               <form className="grid min-w-0 grid-cols-1 gap-5 rounded-card border border-slate-200 bg-white p-5 shadow-card lg:grid-cols-2" onSubmit={saveShop}>
                 <label className="field-label">Shop / Showroom / Factory Name
                   <input className="field-input" value={shop.shop_name || ''} onChange={(event) => setShop({ ...shop, shop_name: event.target.value })} required />
@@ -1679,6 +1735,8 @@ export default function OwnerDashboard() {
                   <button type="submit" className="btn-primary min-h-10 px-5 py-2">Save Shop Settings</button>
                 </div>
               </form>
+              <SupportHubTrigger className="mt-4" onClick={openSupportPage} opensDialog={false} />
+              </>
             )}
 
             {tab === 'workers' && (
@@ -2049,13 +2107,11 @@ export default function OwnerDashboard() {
                   <div><h2 className="font-heading text-lg font-bold text-obsidian">Indian holidays & Sundays</h2><p className="mt-1 text-sm text-slate-600">Toggle paid holidays or working days. Add local/regional festivals below.</p></div>
                   <button type="button" className="btn-secondary" onClick={prepareHolidays}>Prepare 365 Days</button>
                 </div>
-                <form className="mt-5 grid gap-3 rounded-control border border-slate-200 p-4 sm:grid-cols-4" onSubmit={addHoliday}>
-                  <DatePicker label="Date" value={holidayForm.date} onChange={(value) => setHolidayForm({ ...holidayForm, date: value })} required />
-                  <label className="field-label sm:col-span-2">Festival / Regional Holiday<input className="field-input" value={holidayForm.title} onChange={(event) => setHolidayForm({ ...holidayForm, title: event.target.value })} maxLength={100} required /></label>
-                  <label className="mt-7 flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={holidayForm.isPaidHoliday} onChange={(event) => setHolidayForm({ ...holidayForm, isPaidHoliday: event.target.checked })} /> Paid holiday</label>
-                  <div className="flex justify-start sm:col-span-4">
-                    <button type="submit" className="btn-primary min-h-10 px-5 py-2">Add Holiday</button>
-                  </div>
+                <form className="mt-5 grid w-full max-w-4xl min-w-0 gap-3 rounded-control border border-slate-200 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(8rem,0.8fr)_minmax(12rem,1.2fr)_auto_auto]" onSubmit={addHoliday}>
+                  <DatePicker className="min-w-0" label="Date" value={holidayForm.date} onChange={(value) => setHolidayForm({ ...holidayForm, date: value })} required />
+                  <label className="field-label min-w-0">Festival / Regional Holiday<input className="field-input min-w-0" value={holidayForm.title} onChange={(event) => setHolidayForm({ ...holidayForm, title: event.target.value })} maxLength={100} required /></label>
+                  <label className="flex min-h-10 min-w-0 items-center gap-2 text-sm font-medium text-slate-700 lg:mt-7"><input className="shrink-0" type="checkbox" checked={holidayForm.isPaidHoliday} onChange={(event) => setHolidayForm({ ...holidayForm, isPaidHoliday: event.target.checked })} /> Paid holiday</label>
+                  <button type="submit" className="btn-primary min-h-10 w-full px-5 py-2 sm:w-auto sm:justify-self-start lg:mt-7">Add Holiday</button>
                 </form>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   <label className="field-label">Search holidays
@@ -2125,8 +2181,8 @@ export default function OwnerDashboard() {
             )}
 
             {tab === 'profile' && (
-              <div className="max-w-2xl space-y-5">
-                <form className="rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveOwnerProfile}>
+              <div className="grid w-full min-w-0 gap-5 md:grid-cols-2">
+                <form className="min-w-0 rounded-card border border-slate-200 bg-white p-5 shadow-card" onSubmit={saveOwnerProfile}>
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Account details</p>
                   <h2 className="mt-1 font-heading text-xl font-bold text-obsidian">Owner profile</h2>
                   <label className="field-label mt-5">Your name<input className="field-input" value={profileForm.name} onChange={(event) => setProfileForm({ ...profileForm, name: event.target.value })} maxLength={120} required /></label>
@@ -2134,8 +2190,18 @@ export default function OwnerDashboard() {
                   <p className="mt-3 text-sm text-slate-500">Changing your email may require confirmation from Supabase Auth.</p>
                   <button type="submit" className="btn-primary mt-5">Save profile</button>
                 </form>
-                <RecoveryFactorSettings />
+                <div className="min-w-0">
+                  <RecoveryFactorSettings />
+                </div>
               </div>
+            )}
+
+            {tab === 'support' && (
+              <SupportHub
+                presentation="page"
+                orgName={shop.shop_name}
+                planStatus={billingState?.effective_status || billingState?.billing_status}
+              />
             )}
 
             {tab === 'subscription' && (
@@ -2143,9 +2209,12 @@ export default function OwnerDashboard() {
                 key={openPaymentFormRequest}
                 state={billingState}
                 shopId={ownerShop.id}
+                orgName={shop.shop_name}
                 onRefresh={() => refreshBilling()}
                 mode="page"
                 openPaymentFormRequest={openPaymentFormRequest}
+                onOpenSupport={openSupportPage}
+                supportOpensPage
               />
             )}
 
@@ -2275,6 +2344,7 @@ export default function OwnerDashboard() {
       />
       <StatusModal open={Boolean(error)} type="error" title="Unable to update" message={error} onClose={() => setError('')} actionLabel="Try again" />
       <StatusModal open={Boolean(notice)} type="success" title="Update complete" message={notice} onClose={() => setNotice('')} actionLabel="OK" />
+      <SupportHub open={supportOpen} onClose={closeSupportHub} orgName={shop.shop_name} planStatus={billingState?.effective_status || billingState?.billing_status} />
     </main>
   )
 }

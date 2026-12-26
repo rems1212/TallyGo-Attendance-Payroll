@@ -4,6 +4,8 @@ import { getBillingPresentation } from '../../utils/billing'
 import { DatePicker } from '../../components/ui/ProfessionalCalendar'
 import ListPagination from '../../components/ui/ListPagination'
 import SelectField from '../../components/ui/SelectField'
+import ErrorSupportCard from '../../components/support/ErrorSupportCard'
+import SupportHubTrigger from '../../components/support/SupportHubTrigger'
 import { supabase } from '../../lib/supabase'
 
 const paymentHistoryPageSize = 8
@@ -229,14 +231,17 @@ export function SignupPlanSelectionModal({ open, selectedType, planSelected, onC
   )
 }
 
-function PaymentHistory({ submissions, loading, error, page, onPageChange }) {
+function PaymentHistory({ submissions, loading, error, page, onPageChange, orgName, planStatus }) {
   return (
     <section className="rounded-control border border-slate-200 bg-white p-4">
       <h2 className="font-heading font-bold text-obsidian">Payment history</h2>
       {loading ? (
         <p className="mt-3 text-sm text-slate-500">Loading payment history…</p>
       ) : error ? (
-        <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>
+        <>
+          <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>
+          <ErrorSupportCard compact errorCode="PAYMENT_HISTORY_UNAVAILABLE" orgName={orgName} planStatus={planStatus} />
+        </>
       ) : submissions.length ? (
         <div className="mt-3 divide-y divide-slate-100">
           {submissions.slice((page - 1) * paymentHistoryPageSize, page * paymentHistoryPageSize).map((submission) => (
@@ -279,11 +284,14 @@ function PaymentHistory({ submissions, loading, error, page, onPageChange }) {
 export default function OwnerBilling({
   state,
   shopId,
+  orgName,
   onRefresh,
   onLogout,
   showLogout = false,
   mode = 'strip',
   onOpenSubscription,
+  onOpenSupport,
+  supportOpensPage = false,
   openPaymentFormRequest = 0,
 }) {
   const [history, setHistory] = useState([])
@@ -586,7 +594,12 @@ export default function OwnerBilling({
                     Submitting total {formatCurrency(selectedQuote.combined_total)} ({formatCurrency(selectedQuote.catchup_amount)} catch-up + {formatCurrency(selectedQuote.term_amount)} renewal) for {selectedPlanTier}, {billingTerm} {billingTerm === 1 ? 'month' : 'months'}.
                   </p>
                   <p className="text-sm text-slate-600 sm:col-span-2">Projected valid until {formatDate(selectedQuote.valid_until)}. Final coverage starts when approved.</p>
-                  {formError && <p className="rounded-control bg-red-50 p-3 text-sm text-red-800 sm:col-span-2" role="alert">{formError}</p>}
+                  {formError && (
+                    <div className="space-y-2 sm:col-span-2">
+                      <p className="rounded-control bg-red-50 p-3 text-sm text-red-800" role="alert">{formError}</p>
+                      <ErrorSupportCard compact errorCode="SUBSCRIPTION_REQUEST_FAILED" orgName={orgName} planStatus={state.effective_status} />
+                    </div>
+                  )}
                   <div className="flex flex-col-reverse gap-2 sm:col-span-2 sm:flex-row sm:justify-end">
                     <button type="button" className="btn-secondary min-h-10 px-4" onClick={() => setPaymentFormOpen(false)} disabled={submitting}>Cancel</button>
                     <button type="submit" className="btn-primary min-h-10 px-4" disabled={submitting}>
@@ -599,8 +612,14 @@ export default function OwnerBilling({
           </section>
 
           {notice && <p className="rounded-control bg-emerald-50 p-3 text-sm text-emerald-800" role="status">{notice}</p>}
-          {formError && !paymentFormOpen && <p className="rounded-control bg-red-50 p-3 text-sm text-red-800" role="alert">{formError}</p>}
-          <PaymentHistory submissions={history} loading={historyLoading} error={historyError} page={historyPage} onPageChange={setHistoryPage} />
+          {formError && !paymentFormOpen && (
+            <div className="space-y-2">
+              <p className="rounded-control bg-red-50 p-3 text-sm text-red-800" role="alert">{formError}</p>
+              <ErrorSupportCard compact errorCode="SUBSCRIPTION_REQUEST_FAILED" orgName={orgName} planStatus={state.effective_status} />
+            </div>
+          )}
+          <PaymentHistory submissions={history} loading={historyLoading} error={historyError} page={historyPage} onPageChange={setHistoryPage} orgName={orgName} planStatus={state.effective_status} />
+          {onOpenSupport && <SupportHubTrigger onClick={onOpenSupport} opensDialog={!supportOpensPage} />}
         </>
       )}
     </div>

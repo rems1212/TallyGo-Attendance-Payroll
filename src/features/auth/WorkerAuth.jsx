@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import CodexLogo from '../../components/brand/CodexLogo'
+import TallyGoLogo from '../../components/brand/TallyGoLogo'
+import BrandFooter from '../../components/brand/BrandFooter'
 import StatusModal from '../../components/ui/StatusModal'
 import { isSupabaseConfigured, supabase, supabaseConfigError } from '../../lib/supabase'
 import { LAST_ROLE_KEY, WORKER_ACTIVITY_KEY } from '../../utils/sessionTimeout'
@@ -61,9 +62,9 @@ export default function WorkerAuth() {
   }
 
   return (
-    <main className="worker-auth-page flex min-h-screen min-w-0 items-center justify-center bg-canvas px-4 py-6 sm:py-10">
-      <section className="w-full max-w-md min-w-0 rounded-card border border-slate-200 bg-white p-5 shadow-card sm:p-8">
-        <div className="mb-6 flex h-10 justify-center"><CodexLogo compact /></div>
+    <main className="worker-auth-page flex min-h-screen min-w-0 flex-col items-center bg-canvas px-4 pt-6 pb-4 sm:pt-10 sm:pb-4">
+      <section className="my-auto w-full max-w-md min-w-0 rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-8">
+        <div className="mb-5 flex h-12 justify-center sm:mb-6 sm:h-14"><TallyGoLogo /></div>
         <div className="mb-6">
           <h1 className="auth-heading-text text-center">Staff / Worker Login</h1>
         </div>
@@ -108,6 +109,7 @@ export default function WorkerAuth() {
           </button>
         </form>
       </section>
+      <BrandFooter />
       <StatusModal
         open={Boolean(location.state?.logoutWarning)}
         type="warning"

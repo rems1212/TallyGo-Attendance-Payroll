@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Icon from '../../components/ui/Icon'
+import DashboardSidebarBrand from '../../components/brand/DashboardSidebarBrand'
 import StatusModal from '../../components/ui/StatusModal'
 import AmountRangeFilter from '../../components/ui/AmountRangeFilter'
 import ListPagination from '../../components/ui/ListPagination'
@@ -23,8 +24,6 @@ const navigation = [
   { id: 'money', label: 'Money, Advances & Payouts', shortLabel: 'Money', icon: 'wallet' },
   { id: 'profile', label: 'Profile & Shift Rules', shortLabel: 'Profile', icon: 'profile' },
 ]
-const currentYear = new Date().getFullYear()
-
 export default function WorkerDashboard({
   worker,
   shop = {},
@@ -360,9 +359,9 @@ export default function WorkerDashboard({
 
   return (
     <main className="worker-dashboard-shell flex h-screen flex-col overflow-hidden bg-canvas">
-      <aside className={`fixed inset-y-0 left-0 z-40 hidden bg-[var(--sidebar-surface)] shadow-[8px_0_30px_rgba(27,52,111,0.06)] transition-[width] lg:block lg:h-screen ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-60'}`}>
-        <div className="flex h-full flex-col overflow-y-auto px-3 pb-3">
-          <div className="relative mb-4 flex min-h-14 items-center justify-center px-2 py-3">
+      <aside className={`dashboard-sidebar fixed inset-y-0 left-0 z-40 hidden bg-[var(--sidebar-surface)] shadow-[8px_0_30px_rgba(27,52,111,0.06)] transition-[width] lg:block lg:h-screen ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-60'}`}>
+        <div className="dashboard-sidebar-content flex h-full flex-col overflow-hidden px-3 pb-3">
+          <div className="dashboard-sidebar-header relative mb-4 flex min-h-14 items-center justify-center px-2 py-3">
             <div className={`relative flex min-w-0 flex-1 items-center justify-center pr-9 lg:pr-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
               <h1 className="w-full truncate text-center font-heading text-base font-bold text-obsidian">{worker.shop_name || 'Your Workplace'}</h1>
               <svg className="owner-sidebar-underline" viewBox="0 0 120 20" fill="none" aria-hidden="true">
@@ -386,7 +385,7 @@ export default function WorkerDashboard({
               aria-hidden="true"
               style={{ transform: `translateY(${activeSectionIndex * 48}px)` }}
             />
-            <nav className="space-y-1" aria-label="Worker sections">
+            <nav className="dashboard-sidebar-nav space-y-1" aria-label="Worker sections">
               {navigation.map((item, index) => (
                 <NavButton
                   key={item.id}
@@ -399,12 +398,8 @@ export default function WorkerDashboard({
               ))}
             </nav>
           </div>
-          <div className="mt-auto pt-3">
-            <div className={`owner-sidebar-brand rounded-control border border-slate-800 bg-black p-3 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-              <p className="font-heading text-sm font-bold text-white">TallyGo</p>
-              <p className="mt-0.5 text-xs font-semibold text-white">Attendance &amp; Payroll</p>
-              <p className="mt-2 text-[10px] leading-4 text-white">Design &amp; Develop by The Codex - Born To Build {currentYear}</p>
-            </div>
+          <div className="dashboard-sidebar-footer mt-auto pt-3">
+            <DashboardSidebarBrand collapsed={sidebarCollapsed} />
           </div>
         </div>
       </aside>
@@ -987,7 +982,7 @@ function NavButton({ item, active, onClick, mobile = false, collapsed = false, i
       style={!mobile ? { '--item-index': index } : undefined}
       className={mobile
         ? `mobile-bottom-nav-item relative z-[1] flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 px-1 text-[10px] font-semibold leading-3 ${active ? 'mobile-bottom-nav-active text-cobalt' : 'text-slate-500'}`
-        : `owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${collapsed ? 'lg:justify-center lg:px-0' : ''} ${active ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
+        : `dashboard-sidebar-nav-item owner-sidebar-nav-button relative z-[1] flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-left text-sm font-semibold transition-colors ${collapsed ? 'lg:justify-center lg:px-0' : ''} ${active ? 'bg-transparent text-cobalt' : 'bg-transparent text-slate-600 hover:bg-slate-50 hover:text-obsidian'}`}
     >
       <span className={mobile
         ? 'mobile-bottom-nav-icon grid h-8 w-8 place-items-center rounded-full'

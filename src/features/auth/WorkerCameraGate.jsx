@@ -289,7 +289,7 @@ export default function WorkerCameraGate({ worker, todayAttendance, onAttendance
           </button>
         </div>
       </section>
-      <StatusModal open={Boolean(error)} type="error" title="Attendance could not be completed" message={error} onClose={() => setError('')} actionLabel="Try again" />
+      <StatusModal open={Boolean(error)} type="error" title="Attendance could not be completed" message={error} onClose={() => setError('')} actionLabel="Try again" supportLabel="Clock-in failed? Tap for Help" errorCode="WORKER_ATTENDANCE_FAILED" orgName={worker.shop_name} />
       <StatusModal open={Boolean(notice)} type="success" title="Attendance updated" message={notice} onClose={() => setNotice('')} actionLabel="Continue" />
     </main>
   )

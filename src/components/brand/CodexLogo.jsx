@@ -1,5 +1,5 @@
-export default function CodexLogo({ compact = false }) {
-  const dimensions = compact ? 'h-10 w-[88px]' : 'h-16 w-[141px]'
+export default function CodexLogo({ compact = false, large = false }) {
+  const dimensions = large ? 'h-20 w-48' : compact ? 'h-10 w-[88px]' : 'h-16 w-[141px]'
 
   return (
     <img

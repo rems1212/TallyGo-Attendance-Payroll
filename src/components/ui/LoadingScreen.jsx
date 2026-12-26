@@ -1,16 +1,15 @@
-import CodexLogo from '../brand/CodexLogo'
-
-const currentYear = new Date().getFullYear()
+import BrandFooter from '../brand/BrandFooter'
+import TallyGoLogo from '../brand/TallyGoLogo'
 
 export default function LoadingScreen({
   title = 'Getting things ready',
   description = 'Loading your attendance, payroll and team data.',
 }) {
   return (
-    <main className="loading-screen flex min-h-screen items-center justify-center bg-canvas px-4 py-8" aria-busy="true">
-      <section className="loading-panel min-h-[28rem] w-full max-w-md rounded-[28px] border border-white/70 p-5 sm:p-8">
-        <div className="mb-6 flex h-10 shrink-0 justify-center">
-          <CodexLogo compact />
+    <main className="loading-screen flex min-h-screen flex-col items-center bg-canvas px-4 pt-8 pb-4" aria-busy="true">
+      <section className="loading-panel my-auto min-h-[28rem] w-full max-w-md rounded-[28px] border border-white/70 p-5 sm:p-8">
+        <div className="mb-5 flex h-12 shrink-0 justify-center sm:mb-6 sm:h-14">
+          <TallyGoLogo />
         </div>
 
         <div className="text-center" role="status" aria-live="polite">
@@ -29,9 +28,7 @@ export default function LoadingScreen({
           <div className="loading-skeleton-card h-10 rounded-full" />
         </div>
       </section>
-      <footer className="loading-footer">
-        All Rights Reserved @{currentYear} - The Codex Born To Build
-      </footer>
+      <BrandFooter className="loading-footer" />
     </main>
   )
 }

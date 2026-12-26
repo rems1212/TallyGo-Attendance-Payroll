@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import CodexLogo from '../../components/brand/CodexLogo'
+import TallyGoLogo from '../../components/brand/TallyGoLogo'
+import BrandFooter from '../../components/brand/BrandFooter'
 import StatusModal from '../../components/ui/StatusModal'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import { normalizeRecoveryIdentifier, RECOVERY_GENERIC_MESSAGE, validateRecoveryPassword } from '../../utils/recoverySecurity'
@@ -9,6 +10,7 @@ export default function PasswordReset() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const role = searchParams.get('role') === 'super_admin' ? 'super_admin' : 'owner'
+  const loginPath = role === 'super_admin' ? '/master-control/login' : '/owner/login'
   const [identifier, setIdentifier] = useState('')
   const [challengeId, setChallengeId] = useState('')
   const [factor, setFactor] = useState('totp')
@@ -74,9 +76,9 @@ export default function PasswordReset() {
 
   if (success) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-canvas px-4 py-10">
-        <section className="w-full max-w-md rounded-card border border-slate-200 bg-white p-5 text-center shadow-card sm:p-8">
-          <div className="mb-6 flex h-10 justify-center"><CodexLogo compact /></div>
+      <main className="flex min-h-screen flex-col items-center bg-canvas px-4 pt-6 pb-4 sm:pt-10 sm:pb-4">
+        <section className="my-auto w-full max-w-md rounded-card border border-slate-200 bg-white p-4 text-center shadow-card sm:p-8">
+          <div className="mb-5 flex h-12 justify-center sm:mb-6 sm:h-14"><TallyGoLogo /></div>
           <h1 className="auth-heading-text">Password updated</h1>
           <p className="mt-2 text-sm text-slate-600">{success}</p>
           {backupCodeUsed && (
@@ -88,12 +90,13 @@ export default function PasswordReset() {
             <button
               className="btn-primary w-full"
               type="button"
-              onClick={() => navigate(role === 'super_admin' ? '/master-control/login' : '/owner/login', { replace: true })}
+              onClick={() => navigate(loginPath, { replace: true })}
             >
               {role === 'super_admin' ? 'Super Admin Login' : 'Owner / Manager Login'}
             </button>
           </div>
         </section>
+        <BrandFooter />
       </main>
     )
   }
@@ -129,9 +132,9 @@ export default function PasswordReset() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-canvas px-4 py-10">
-      <section className="w-full max-w-md rounded-card border border-slate-200 bg-white p-5 shadow-card sm:p-8">
-        <div className="mb-6 flex h-10 justify-center"><CodexLogo compact /></div>
+    <main className="flex min-h-screen flex-col items-center bg-canvas px-4 pt-6 pb-4 sm:pt-10 sm:pb-4">
+      <section className="my-auto w-full max-w-md rounded-card border border-slate-200 bg-white p-4 shadow-card sm:p-8">
+        <div className="mb-5 flex h-12 justify-center sm:mb-6 sm:h-14"><TallyGoLogo /></div>
         {step === 'identifier' && (
           <>
             <h1 className="auth-heading-text text-center">{roleLabel} password recovery</h1>
@@ -238,7 +241,15 @@ export default function PasswordReset() {
             </form>
           </>
         )}
+        <button
+          className="mt-5 block w-full text-center text-sm font-semibold text-slate-600 transition hover:text-obsidian"
+          type="button"
+          onClick={() => navigate(loginPath, { replace: true })}
+        >
+          Go Back
+        </button>
       </section>
+      <BrandFooter />
       <StatusModal open={Boolean(error)} type="error" title="Password could not be updated" message={error} onClose={() => setError('')} actionLabel="Try again" />
     </main>
   )
